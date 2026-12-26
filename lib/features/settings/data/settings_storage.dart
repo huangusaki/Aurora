@@ -8,19 +8,14 @@ import 'package:isar_community/isar.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/error/app_error_type.dart';
+import 'aurora_isar_schemas.dart';
 import 'chat_preset_entity.dart';
 import 'daily_usage_stats_entity.dart';
 import 'provider_config_entity.dart';
 import 'usage_stats_entity.dart';
 import '../../chat/data/message_entity.dart';
-import '../../chat/data/session_entity.dart';
-import '../../chat/data/topic_entity.dart';
 import '../../knowledge/data/knowledge_entities.dart';
-
 import '../../assistant/data/assistant_entity.dart';
-import '../../assistant/data/assistant_memory_item_entity.dart';
-import '../../assistant/data/assistant_memory_job_entity.dart';
-import '../../assistant/data/assistant_memory_state_entity.dart';
 
 class SettingsStorage {
   late Isar _isar;
@@ -36,36 +31,18 @@ class SettingsStorage {
 
   Future<void> init() async {
     final supportDir = await getApplicationSupportDirectory();
-    final documentsDir = await getApplicationDocumentsDirectory();
     final prefs = await SharedPreferences.getInstance();
     final shouldRunLegacyMigration =
         !(prefs.getBool(_legacyStorageMigrationKey) ?? false);
 
     if (shouldRunLegacyMigration) {
+      final documentsDir = await getApplicationDocumentsDirectory();
       await _migrateFromExampleIfNeeded(supportDir);
       await _migrateIfNeeded(documentsDir, supportDir);
     }
 
-    final schemas = [
-      ProviderConfigEntitySchema,
-      AppSettingsEntitySchema,
-      MessageEntitySchema,
-      SessionEntitySchema,
-      UsageStatsEntitySchema,
-      DailyUsageStatsEntitySchema,
-      TopicEntitySchema,
-      ChatPresetEntitySchema,
-      AssistantEntitySchema,
-      AssistantMemoryItemEntitySchema,
-      AssistantMemoryStateEntitySchema,
-      AssistantMemoryJobEntitySchema,
-      KnowledgeBaseEntitySchema,
-      KnowledgeDocumentEntitySchema,
-      KnowledgeChunkEntitySchema,
-    ];
-
     _isar = await Isar.open(
-      schemas,
+      auroraIsarSchemas,
       directory: supportDir.path,
       compactOnLaunch: _compactOnLaunch,
     );
@@ -79,7 +56,6 @@ class SettingsStorage {
     // Repair and compact bloated / polluted DB (MessageEntity metadata bloat, file holes)
     await _repairAndCompactIsarIfNeeded(
       directoryPath: supportDir.path,
-      schemas: schemas,
     );
   }
 
@@ -194,8 +170,20 @@ class SettingsStorage {
     });
   }
 
-  Future<List<ProviderConfigEntity>> loadProviders() async {
-    final providers = await _isar.providerConfigEntitys.where().findAll();
+  Future<List<ProviderConfigEntity>> loadProviders({
+    List<ProviderConfigEntity> Function()? defaults,
+  }) async {
+    final collection = _isar.providerConfigEntitys;
+    var providers = await collection.where().findAll();
+    if (providers.isEmpty && defaults != null) {
+      providers = await _isar.writeTxn(() async {
+        final existing = await collection.where().findAll();
+        if (existing.isNotEmpty) return existing;
+        final initial = defaults();
+        await collection.putAll(initial);
+        return initial;
+      });
+    }
     final order = await loadProviderOrder();
     if (order.isEmpty) return providers;
 
@@ -268,95 +256,88 @@ class SettingsStorage {
     bool? useCustomTheme,
     bool clearBackgroundImage = false,
   }) async {
-    final existing = await loadAppSettings();
-    final settings = AppSettingsEntity()
-      ..activeProviderId = activeProviderId ?? existing?.activeProviderId ?? ''
-      ..availableModels = availableModels ?? existing?.availableModels ?? []
-      ..userName = userName ?? existing?.userName ?? 'User'
-      ..userAvatar = userAvatar ?? existing?.userAvatar
-      ..llmName = llmName ?? existing?.llmName ?? 'Assistant'
-      ..llmAvatar = llmAvatar ?? existing?.llmAvatar
-      ..themeMode = themeMode ?? existing?.themeMode ?? 'system'
-      ..isStreamEnabled = isStreamEnabled ?? existing?.isStreamEnabled ?? true
-      ..isSearchEnabled = isSearchEnabled ?? existing?.isSearchEnabled ?? false
-      ..isKnowledgeEnabled =
-          isKnowledgeEnabled ?? existing?.isKnowledgeEnabled ?? false
-      ..searchEngine = searchEngine ?? existing?.searchEngine ?? 'duckduckgo'
-      ..searchRegion = searchRegion ?? existing?.searchRegion ?? 'us-en'
-      ..searchSafeSearch =
-          searchSafeSearch ?? existing?.searchSafeSearch ?? 'moderate'
-      ..searchMaxResults = searchMaxResults ?? existing?.searchMaxResults ?? 5
-      ..searchTimeoutSeconds =
-          searchTimeoutSeconds ?? existing?.searchTimeoutSeconds ?? 15
-      ..knowledgeTopK = knowledgeTopK ?? existing?.knowledgeTopK ?? 5
-      ..knowledgeUseEmbedding =
-          knowledgeUseEmbedding ?? existing?.knowledgeUseEmbedding ?? false
-      ..knowledgeLlmEnhanceMode =
-          knowledgeLlmEnhanceMode ?? existing?.knowledgeLlmEnhanceMode ?? 'off'
-      ..knowledgeEmbeddingModel =
-          knowledgeEmbeddingModel ?? existing?.knowledgeEmbeddingModel
-      ..knowledgeEmbeddingProviderId =
-          knowledgeEmbeddingProviderId ?? existing?.knowledgeEmbeddingProviderId
-      ..activeKnowledgeBaseIds =
-          activeKnowledgeBaseIds ?? existing?.activeKnowledgeBaseIds ?? []
-      ..enableSmartTopic =
-          enableSmartTopic ?? existing?.enableSmartTopic ?? true
-      ..topicGenerationModel =
-          topicGenerationModel ?? existing?.topicGenerationModel
-      ..restoreLastSessionOnLaunch = restoreLastSessionOnLaunch ??
-          existing?.restoreLastSessionOnLaunch ??
-          true
-      ..keepChatScrollPositionOnResponse = keepChatScrollPositionOnResponse ??
-          existing?.keepChatScrollPositionOnResponse ??
-          true
-      ..lastSessionId = lastSessionId ?? existing?.lastSessionId
-      ..lastTopicId = lastTopicId ?? existing?.lastTopicId
-      ..language = language ?? existing?.language ?? 'zh'
-      ..lastPresetId = existing?.lastPresetId
-      ..lastAssistantId = existing?.lastAssistantId
-      ..themeColor = themeColor ?? existing?.themeColor ?? 'teal'
-      ..backgroundColor =
-          backgroundColor ?? existing?.backgroundColor ?? 'default'
-      ..closeBehavior = closeBehavior ?? existing?.closeBehavior ?? 0
-      ..executionModel = executionModel ?? existing?.executionModel
-      ..executionProviderId =
-          executionProviderId ?? existing?.executionProviderId
-      ..imageModel = imageModel ?? existing?.imageModel
-      ..imageProviderId = imageProviderId ?? existing?.imageProviderId
-      ..speechModel = speechModel ?? existing?.speechModel
-      ..speechProviderId = speechProviderId ?? existing?.speechProviderId
-      ..transcriptionModel = transcriptionModel ?? existing?.transcriptionModel
-      ..transcriptionProviderId =
-          transcriptionProviderId ?? existing?.transcriptionProviderId
-      ..translationModel = translationModel ?? existing?.translationModel
-      ..translationProviderId =
-          translationProviderId ?? existing?.translationProviderId
-      ..llmRequestTimeoutSeconds =
-          llmRequestTimeoutSeconds ?? existing?.llmRequestTimeoutSeconds ?? 300
-      ..memoryMinNewUserMessages =
-          memoryMinNewUserMessages ?? existing?.memoryMinNewUserMessages ?? 20
-      ..memoryIdleSeconds =
-          memoryIdleSeconds ?? existing?.memoryIdleSeconds ?? 600
-      ..memoryMaxBufferedMessages = memoryMaxBufferedMessages ??
-          existing?.memoryMaxBufferedMessages ??
-          120
-      ..memoryMaxRunsPerDay =
-          memoryMaxRunsPerDay ?? existing?.memoryMaxRunsPerDay ?? 2
-      ..memoryContextWindowSize =
-          memoryContextWindowSize ?? existing?.memoryContextWindowSize ?? 80
-      ..fontSize = fontSize ?? existing?.fontSize ?? 14.0
-      ..backgroundImagePath = clearBackgroundImage
-          ? null
-          : (backgroundImagePath ?? existing?.backgroundImagePath)
-      ..backgroundBrightness =
-          backgroundBrightness ?? existing?.backgroundBrightness ?? 0.5
-      ..backgroundBlur = backgroundBlur ?? existing?.backgroundBlur ?? 0.0
-      ..useCustomTheme = useCustomTheme ?? existing?.useCustomTheme ?? false;
-    await _saveSingleAppSettings(settings);
+    await _updateAppSettings((settings) {
+      settings
+        ..activeProviderId = activeProviderId ?? settings.activeProviderId
+        ..availableModels = availableModels ?? settings.availableModels
+        ..userName = userName ?? settings.userName
+        ..userAvatar = userAvatar ?? settings.userAvatar
+        ..llmName = llmName ?? settings.llmName
+        ..llmAvatar = llmAvatar ?? settings.llmAvatar
+        ..themeMode = themeMode ?? settings.themeMode
+        ..isStreamEnabled = isStreamEnabled ?? settings.isStreamEnabled
+        ..isSearchEnabled = isSearchEnabled ?? settings.isSearchEnabled
+        ..isKnowledgeEnabled = isKnowledgeEnabled ?? settings.isKnowledgeEnabled
+        ..searchEngine = searchEngine ?? settings.searchEngine
+        ..searchRegion = searchRegion ?? settings.searchRegion
+        ..searchSafeSearch = searchSafeSearch ?? settings.searchSafeSearch
+        ..searchMaxResults = searchMaxResults ?? settings.searchMaxResults
+        ..searchTimeoutSeconds =
+            searchTimeoutSeconds ?? settings.searchTimeoutSeconds
+        ..knowledgeTopK = knowledgeTopK ?? settings.knowledgeTopK
+        ..knowledgeUseEmbedding =
+            knowledgeUseEmbedding ?? settings.knowledgeUseEmbedding
+        ..knowledgeLlmEnhanceMode =
+            knowledgeLlmEnhanceMode ?? settings.knowledgeLlmEnhanceMode
+        ..knowledgeEmbeddingModel =
+            knowledgeEmbeddingModel ?? settings.knowledgeEmbeddingModel
+        ..knowledgeEmbeddingProviderId = knowledgeEmbeddingProviderId ??
+            settings.knowledgeEmbeddingProviderId
+        ..activeKnowledgeBaseIds =
+            activeKnowledgeBaseIds ?? settings.activeKnowledgeBaseIds
+        ..enableSmartTopic = enableSmartTopic ?? settings.enableSmartTopic
+        ..topicGenerationModel =
+            topicGenerationModel ?? settings.topicGenerationModel
+        ..restoreLastSessionOnLaunch = restoreLastSessionOnLaunch ??
+            settings.restoreLastSessionOnLaunch ??
+            true
+        ..keepChatScrollPositionOnResponse = keepChatScrollPositionOnResponse ??
+            settings.keepChatScrollPositionOnResponse ??
+            true
+        ..lastSessionId = lastSessionId ?? settings.lastSessionId
+        ..lastTopicId = lastTopicId ?? settings.lastTopicId
+        ..language = language ?? settings.language
+        ..themeColor = themeColor ?? settings.themeColor ?? 'teal'
+        ..backgroundColor =
+            backgroundColor ?? settings.backgroundColor ?? 'default'
+        ..closeBehavior = closeBehavior ?? settings.closeBehavior
+        ..executionModel = executionModel ?? settings.executionModel
+        ..executionProviderId =
+            executionProviderId ?? settings.executionProviderId
+        ..imageModel = imageModel ?? settings.imageModel
+        ..imageProviderId = imageProviderId ?? settings.imageProviderId
+        ..speechModel = speechModel ?? settings.speechModel
+        ..speechProviderId = speechProviderId ?? settings.speechProviderId
+        ..transcriptionModel = transcriptionModel ?? settings.transcriptionModel
+        ..transcriptionProviderId =
+            transcriptionProviderId ?? settings.transcriptionProviderId
+        ..translationModel = translationModel ?? settings.translationModel
+        ..translationProviderId =
+            translationProviderId ?? settings.translationProviderId
+        ..llmRequestTimeoutSeconds =
+            llmRequestTimeoutSeconds ?? settings.llmRequestTimeoutSeconds
+        ..memoryMinNewUserMessages =
+            memoryMinNewUserMessages ?? settings.memoryMinNewUserMessages
+        ..memoryIdleSeconds = memoryIdleSeconds ?? settings.memoryIdleSeconds
+        ..memoryMaxBufferedMessages =
+            memoryMaxBufferedMessages ?? settings.memoryMaxBufferedMessages
+        ..memoryMaxRunsPerDay =
+            memoryMaxRunsPerDay ?? settings.memoryMaxRunsPerDay
+        ..memoryContextWindowSize =
+            memoryContextWindowSize ?? settings.memoryContextWindowSize
+        ..fontSize = fontSize ?? settings.fontSize
+        ..backgroundImagePath = clearBackgroundImage
+            ? null
+            : (backgroundImagePath ?? settings.backgroundImagePath)
+        ..backgroundBrightness =
+            backgroundBrightness ?? settings.backgroundBrightness
+        ..backgroundBlur = backgroundBlur ?? settings.backgroundBlur
+        ..useCustomTheme = useCustomTheme ?? settings.useCustomTheme;
+    });
   }
 
   Future<void> saveLastSessionId(String sessionId) async {
-    await _updateExistingAppSettings((settings) {
+    await _updateAppSettings((settings) {
       settings.lastSessionId = sessionId;
     });
   }
@@ -379,7 +360,7 @@ class SettingsStorage {
     String? llmName,
     String? llmAvatar,
   }) async {
-    await _updateExistingAppSettings((settings) {
+    await _updateAppSettings((settings) {
       settings.userName = userName ?? settings.userName;
       settings.userAvatar = userAvatar ?? settings.userAvatar;
       settings.llmName = llmName ?? settings.llmName;
@@ -668,7 +649,7 @@ class SettingsStorage {
   }
 
   Future<void> saveLastTopicId(String? topicId) async {
-    await _updateExistingAppSettings((settings) {
+    await _updateAppSettings((settings) {
       settings.lastTopicId = topicId;
     });
   }
@@ -693,7 +674,7 @@ class SettingsStorage {
   }
 
   Future<void> saveLastPresetId(String? presetId) async {
-    await _updateExistingAppSettings((settings) {
+    await _updateAppSettings((settings) {
       settings.lastPresetId = presetId;
     });
   }
@@ -718,85 +699,20 @@ class SettingsStorage {
   }
 
   Future<void> saveLastAssistantId(String? assistantId) async {
-    await _updateExistingAppSettings((settings) {
+    await _updateAppSettings((settings) {
       settings.lastAssistantId = assistantId;
     });
   }
 
-  Future<void> _saveSingleAppSettings(AppSettingsEntity settings) async {
+  Future<void> _updateAppSettings(
+    void Function(AppSettingsEntity settings) update,
+  ) async {
     await _isar.writeTxn(() async {
-      await _isar.appSettingsEntitys.clear();
+      final settings = await loadAppSettings() ??
+          (AppSettingsEntity()..activeProviderId = '');
+      update(settings);
       await _isar.appSettingsEntitys.put(settings);
     });
-  }
-
-  AppSettingsEntity _copyAppSettingsEntity(AppSettingsEntity source) {
-    return AppSettingsEntity()
-      ..activeProviderId = source.activeProviderId
-      ..availableModels = List<String>.from(source.availableModels)
-      ..userName = source.userName
-      ..userAvatar = source.userAvatar
-      ..llmName = source.llmName
-      ..llmAvatar = source.llmAvatar
-      ..themeMode = source.themeMode
-      ..isStreamEnabled = source.isStreamEnabled
-      ..isSearchEnabled = source.isSearchEnabled
-      ..isKnowledgeEnabled = source.isKnowledgeEnabled
-      ..searchEngine = source.searchEngine
-      ..searchRegion = source.searchRegion
-      ..searchSafeSearch = source.searchSafeSearch
-      ..searchMaxResults = source.searchMaxResults
-      ..searchTimeoutSeconds = source.searchTimeoutSeconds
-      ..knowledgeTopK = source.knowledgeTopK
-      ..knowledgeUseEmbedding = source.knowledgeUseEmbedding
-      ..knowledgeLlmEnhanceMode = source.knowledgeLlmEnhanceMode
-      ..knowledgeEmbeddingModel = source.knowledgeEmbeddingModel
-      ..knowledgeEmbeddingProviderId = source.knowledgeEmbeddingProviderId
-      ..activeKnowledgeBaseIds =
-          List<String>.from(source.activeKnowledgeBaseIds)
-      ..enableSmartTopic = source.enableSmartTopic
-      ..topicGenerationModel = source.topicGenerationModel
-      ..restoreLastSessionOnLaunch = source.restoreLastSessionOnLaunch
-      ..keepChatScrollPositionOnResponse =
-          source.keepChatScrollPositionOnResponse
-      ..lastSessionId = source.lastSessionId
-      ..lastTopicId = source.lastTopicId
-      ..language = source.language
-      ..lastPresetId = source.lastPresetId
-      ..lastAssistantId = source.lastAssistantId
-      ..themeColor = source.themeColor
-      ..backgroundColor = source.backgroundColor
-      ..closeBehavior = source.closeBehavior
-      ..executionModel = source.executionModel
-      ..executionProviderId = source.executionProviderId
-      ..imageModel = source.imageModel
-      ..imageProviderId = source.imageProviderId
-      ..speechModel = source.speechModel
-      ..speechProviderId = source.speechProviderId
-      ..transcriptionModel = source.transcriptionModel
-      ..transcriptionProviderId = source.transcriptionProviderId
-      ..translationModel = source.translationModel
-      ..translationProviderId = source.translationProviderId
-      ..llmRequestTimeoutSeconds = source.llmRequestTimeoutSeconds
-      ..memoryMinNewUserMessages = source.memoryMinNewUserMessages
-      ..memoryIdleSeconds = source.memoryIdleSeconds
-      ..memoryMaxBufferedMessages = source.memoryMaxBufferedMessages
-      ..memoryMaxRunsPerDay = source.memoryMaxRunsPerDay
-      ..memoryContextWindowSize = source.memoryContextWindowSize
-      ..fontSize = source.fontSize
-      ..backgroundImagePath = source.backgroundImagePath
-      ..backgroundBrightness = source.backgroundBrightness
-      ..backgroundBlur = source.backgroundBlur
-      ..useCustomTheme = source.useCustomTheme;
-  }
-
-  Future<void> _updateExistingAppSettings(
-      void Function(AppSettingsEntity settings) applyUpdate) async {
-    final existing = await loadAppSettings();
-    if (existing == null) return;
-    final settings = _copyAppSettingsEntity(existing);
-    applyUpdate(settings);
-    await _saveSingleAppSettings(settings);
   }
 
   Future<void> _migrateFromExampleIfNeeded(Directory newDir) async {
@@ -868,7 +784,6 @@ class SettingsStorage {
 
   Future<void> _repairAndCompactIsarIfNeeded({
     required String directoryPath,
-    required List<CollectionSchema<dynamic>> schemas,
   }) async {
     final isarFilePath =
         '$directoryPath${Platform.pathSeparator}${Isar.defaultName}.isar';
@@ -914,7 +829,6 @@ class SettingsStorage {
       try {
         await _compactIsarDatabaseFile(
           directoryPath: directoryPath,
-          schemas: schemas,
         );
       } catch (e) {
         debugPrint('[DB_REPAIR] Isar compaction failed: $e');
@@ -1108,7 +1022,6 @@ class SettingsStorage {
 
   Future<void> _compactIsarDatabaseFile({
     required String directoryPath,
-    required List<CollectionSchema<dynamic>> schemas,
   }) async {
     final isarFilePath =
         '$directoryPath${Platform.pathSeparator}${Isar.defaultName}.isar';
@@ -1153,7 +1066,7 @@ class SettingsStorage {
       await tempFile.rename(isarFilePath);
 
       _isar = await Isar.open(
-        schemas,
+        auroraIsarSchemas,
         directory: directoryPath,
         compactOnLaunch: _compactOnLaunch,
       );
@@ -1182,7 +1095,7 @@ class SettingsStorage {
 
       // Reopen (best effort) so callers don't end up with a closed instance.
       _isar = await Isar.open(
-        schemas,
+        auroraIsarSchemas,
         directory: directoryPath,
         compactOnLaunch: _compactOnLaunch,
       );

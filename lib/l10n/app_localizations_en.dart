@@ -9,6 +9,25 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
+  String get settingsSaveFailed => 'Could not save settings. Please try again.';
+
+  @override
+  String get invalidParamValue => 'Enter a value of the selected type.';
+
+  @override
+  String get skillReadFailed => 'The skill file could not be read.';
+
+  @override
+  String get skillSaveFailed =>
+      'The skill could not be saved. Your changes are still open.';
+
+  @override
+  String get novelLoadFailed => 'Your writing projects could not be opened.';
+
+  @override
+  String get novelSaveFailed => 'Your latest edits could not be saved.';
+
+  @override
   String get appTitle => 'Aurora';
 
   @override
@@ -368,6 +387,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get agentSkills => 'Skills';
+
+  @override
+  String get mcpLoadFailed =>
+      'Could not read MCP settings. Check the configuration file and try again.';
+
+  @override
+  String get mcpSaveFailed => 'Could not save MCP settings. Please try again.';
 
   @override
   String get mcpTitle => 'MCP';

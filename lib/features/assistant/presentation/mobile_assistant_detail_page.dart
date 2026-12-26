@@ -15,6 +15,7 @@ import '../../skills/presentation/skill_provider.dart';
 import '../../knowledge/presentation/knowledge_provider.dart';
 import '../../mcp/domain/mcp_server_config.dart';
 import '../../mcp/presentation/mcp_bindings_provider.dart';
+import '../../mcp/presentation/mcp_settings_actions.dart';
 import '../../mcp/presentation/mcp_server_provider.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:image_cropper/image_cropper.dart';
@@ -443,31 +444,17 @@ class _MobileAssistantDetailPageState
               ? enabledIds
               : override.where(enabledIds.contains).toSet();
 
-          Future<void> setFollowGlobal(bool follow) async {
-            if (follow) {
-              await ref
-                  .read(mcpBindingsProvider.notifier)
-                  .clearAssistantOverride(_currentAssistant.id);
-              return;
-            }
-            final next = enabledIds.toList()..sort();
-            await ref
-                .read(mcpBindingsProvider.notifier)
-                .setAssistantOverride(_currentAssistant.id, next);
-          }
-
-          Future<void> toggleServer(String serverId, bool enabled) async {
-            final current = Set<String>.from(selectedIds);
-            if (enabled) {
-              current.add(serverId);
-            } else {
-              current.remove(serverId);
-            }
-            final next = current.toList()..sort();
-            await ref
-                .read(mcpBindingsProvider.notifier)
-                .setAssistantOverride(_currentAssistant.id, next);
-          }
+          final bindings = ref.read(mcpBindingsProvider.notifier);
+          Future<void> setFollowGlobal(bool follow) => reportMcpEdit(
+              context,
+              bindings.setFollowing(McpBindingScope.assistant,
+                  _currentAssistant.id, follow, enabledIds));
+          Future<void> toggleServer(
+                  String serverId, bool enabled) =>
+              reportMcpEdit(
+                  context,
+                  bindings.toggleServer(McpBindingScope.assistant,
+                      _currentAssistant.id, serverId, enabled, enabledIds));
 
           return ConstrainedBox(
             constraints: BoxConstraints(
@@ -481,6 +468,8 @@ class _MobileAssistantDetailPageState
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
                     children: [
+                      if (bindingsState.error != null)
+                        Text(l10n.mcpLoadFailed),
                       SwitchListTile.adaptive(
                         value: followGlobal,
                         onChanged: (v) => unawaited(setFollowGlobal(v)),
@@ -712,4 +701,3 @@ class _MobileAssistantDetailPageState
     return AssistantAvatar(assistant: assistant, size: size);
   }
 }
-

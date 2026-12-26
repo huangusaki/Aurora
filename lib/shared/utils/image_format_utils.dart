@@ -1,15 +1,7 @@
 import 'dart:typed_data';
 
-/// Detect common image formats from the leading bytes (magic numbers).
-/// Returns [defaultExtension] when the format can't be determined.
-///
-/// Note: returned extension has no leading dot (e.g. `png`, `jpg`).
-String detectImageExtension(
-  Uint8List bytes, {
-  String defaultExtension = 'png',
-}) {
-  if (bytes.isEmpty) return defaultExtension;
-
+/// Returns the image MIME type when the leading bytes match a known signature.
+String? detectImageMimeType(Uint8List bytes) {
   // WEBP: "RIFF"...."WEBP"
   if (bytes.length >= 12 &&
       bytes[0] == 0x52 &&
@@ -20,7 +12,7 @@ String detectImageExtension(
       bytes[9] == 0x45 &&
       bytes[10] == 0x42 &&
       bytes[11] == 0x50) {
-    return 'webp';
+    return 'image/webp';
   }
 
   // GIF: "GIF87a" / "GIF89a"
@@ -31,7 +23,7 @@ String detectImageExtension(
       bytes[3] == 0x38 &&
       (bytes[4] == 0x37 || bytes[4] == 0x39) &&
       bytes[5] == 0x61) {
-    return 'gif';
+    return 'image/gif';
   }
 
   // PNG signature: 89 50 4E 47 0D 0A 1A 0A
@@ -44,7 +36,7 @@ String detectImageExtension(
       bytes[5] == 0x0A &&
       bytes[6] == 0x1A &&
       bytes[7] == 0x0A) {
-    return 'png';
+    return 'image/png';
   }
 
   // JPEG: FF D8 FF
@@ -52,12 +44,12 @@ String detectImageExtension(
       bytes[0] == 0xFF &&
       bytes[1] == 0xD8 &&
       bytes[2] == 0xFF) {
-    return 'jpg';
+    return 'image/jpeg';
   }
 
   // BMP: "BM"
   if (bytes.length >= 2 && bytes[0] == 0x42 && bytes[1] == 0x4D) {
-    return 'bmp';
+    return 'image/bmp';
   }
 
   // TIFF: "II*\\0" or "MM\\0*"
@@ -70,9 +62,17 @@ String detectImageExtension(
               bytes[1] == 0x4D &&
               bytes[2] == 0x00 &&
               bytes[3] == 0x2A))) {
-    return 'tiff';
+    return 'image/tiff';
   }
 
-  return defaultExtension;
+  return null;
 }
 
+String detectImageExtension(
+  Uint8List bytes, {
+  String defaultExtension = 'png',
+}) {
+  final mime = detectImageMimeType(bytes);
+  if (mime == null) return defaultExtension;
+  return mime == 'image/jpeg' ? 'jpg' : mime.substring('image/'.length);
+}

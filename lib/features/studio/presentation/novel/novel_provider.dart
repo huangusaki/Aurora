@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:aurora/shared/utils/atomic_file.dart';
+import 'package:aurora/shared/utils/app_logger.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:aurora/shared/riverpod_legacy.dart';
@@ -31,20 +33,22 @@ class NovelNotifier extends StateNotifier<NovelWritingState> {
   final Ref _ref;
   bool _shouldStop = false;
   CancelToken? _currentCancelToken;
-  late final Future<void> _loadStateFuture;
-  bool _isStateLoaded = false;
+  Future<void>? _loading;
 
   Timer? _saveDebounceTimer;
   Future<void> _saveQueue = Future.value();
-  Completer<void>? _pendingSaveCompleter;
 
-  NovelNotifier(this._ref) : super(const NovelWritingState()) {
-    _loadStateFuture = loadState();
+  NovelNotifier(this._ref)
+      : super(const NovelWritingState(fileStatus: NovelFileStatus.loading)) {
+    unawaited(loadState());
   }
 
   @override
   void dispose() {
-    _saveDebounceTimer?.cancel();
+    if (_saveDebounceTimer?.isActive == true) {
+      _saveDebounceTimer!.cancel();
+      unawaited(_writeState());
+    }
     _currentCancelToken?.cancel('Novel notifier disposed');
     super.dispose();
   }
@@ -57,12 +61,19 @@ class NovelNotifier extends StateNotifier<NovelWritingState> {
         config.modelId.trim().isNotEmpty;
   }
 
-  Future<void> _waitUntilLoaded() => _loadStateFuture;
+  Future<void> _waitUntilLoaded() async {
+    await _loading;
+    if (state.fileStatus == NovelFileStatus.loadFailed) {
+      throw StateError('Writing projects could not be loaded.');
+    }
+  }
 
   bool _deferUntilLoaded(void Function() action) {
-    if (_isStateLoaded) return false;
-    unawaited(_loadStateFuture.then((_) {
-      if (!mounted) return;
+    if (state.fileStatus == NovelFileStatus.loadFailed) return true;
+    final loading = _loading;
+    if (loading == null) return false;
+    unawaited(loading.then((_) {
+      if (!mounted || state.fileStatus == NovelFileStatus.loadFailed) return;
       action();
     }));
     return true;
@@ -1316,4 +1327,3 @@ class NovelNotifier extends StateNotifier<NovelWritingState> {
     unawaited(_saveState());
   }
 }
-

@@ -1,38 +1,21 @@
 import 'package:aurora/l10n/app_localizations.dart';
 import 'package:flutter/widgets.dart';
 
-import '../domain/cleaner_ai_advisor.dart';
 import '../domain/cleaner_models.dart';
 
-class HeuristicCleanerAiAdvisor implements CleanerAiAdvisor {
+class HeuristicCleanerAiAdvisor {
   const HeuristicCleanerAiAdvisor();
 
-  @override
-  Future<List<CleanerAiSuggestion>> suggest({
-    required List<CleanerCandidate> candidates,
-    required CleanerAiContext context,
-    CleanerAiProgressCallback? onProgress,
-    bool Function()? shouldStop,
-  }) async {
-    if (shouldStop?.call() ?? false) {
-      return const [];
-    }
-    final l10n = _lookupCleanerLocalizations(context.language);
-    final suggestions = candidates.map((candidate) {
-      return _suggestOne(candidate, l10n: l10n);
-    }).toList();
-    if (onProgress != null && suggestions.isNotEmpty) {
-      onProgress(
-        suggestions,
-        CleanerAiProgress(
-          processedBatches: 1,
-          totalBatches: 1,
-          processedCandidates: suggestions.length,
-          totalCandidates: suggestions.length,
-        ),
-      );
-    }
-    return suggestions;
+  CleanerAiSuggestion suggest(
+    CleanerCandidate candidate, {
+    required String language,
+    bool missingFromModel = false,
+  }) {
+    final suggestion =
+        _suggestOne(candidate, l10n: _lookupCleanerLocalizations(language));
+    if (!missingFromModel) return suggestion;
+    return suggestion.copyWith(
+        reasonCodes: [...suggestion.reasonCodes, 'missing_from_llm_output']);
   }
 
   CleanerAiSuggestion _suggestOne(

@@ -8,6 +8,19 @@ import '../domain/mcp_server_config.dart';
 import 'mcp_connection_provider.dart';
 import 'mcp_server_provider.dart';
 
+Future<bool> reportMcpEdit(BuildContext context, Future<void> edit) async {
+  try {
+    await edit;
+    return true;
+  } catch (_) {
+    if (context.mounted) {
+      final l10n = AppLocalizations.of(context)!;
+      showAuroraNotice(context, l10n.mcpSaveFailed, icon: AuroraIcons.error);
+    }
+    return false;
+  }
+}
+
 Future<void> refreshMcpToolsCache({
   required BuildContext context,
   required WidgetRef ref,
@@ -67,7 +80,9 @@ Future<void> deleteMcpServer({
   required AppLocalizations l10n,
   required String serverId,
 }) async {
-  await ref.read(mcpServerProvider.notifier).deleteServer(serverId);
+  final saved = await reportMcpEdit(
+      context, ref.read(mcpServerProvider.notifier).deleteServer(serverId));
+  if (!saved) return;
   onDeleted?.call();
   if (!context.mounted) return;
   showAuroraNotice(

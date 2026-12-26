@@ -9,7 +9,6 @@ import '../chat_provider.dart';
 import '../../domain/message.dart';
 import 'package:aurora/l10n/app_localizations.dart';
 import 'package:aurora/shared/utils/platform_utils.dart';
-import 'package:aurora/shared/utils/translation_prompt_utils.dart';
 import 'translation_shared.dart';
 
 class TranslationContent extends ConsumerStatefulWidget {
@@ -24,31 +23,12 @@ class _TranslationContentState extends ConsumerState<TranslationContent> {
   String _sourceLang = translationDefaultSourceLanguageCode;
   String _targetLang = translationDefaultTargetLanguageCode;
   bool _showComparison = translationDefaultShowComparison;
-  bool _hasRestored = false;
   final List<String> _sourceLanguages = translationSourceLanguageCodes;
   final List<String> _targetLanguages = translationTargetLanguageCodes;
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _tryRestore();
-    });
-  }
-
-  void _tryRestore() {
-    if (_hasRestored) return;
-    final chatState = ref.read(translationProvider);
-    if (chatState.messages.isNotEmpty) {
-      final lastUserMsg = chatState.messages.lastWhere((m) => m.isUser,
-          orElse: () => Message(
-              content: '', isUser: true, id: '', timestamp: DateTime.now()));
-      final sourceText =
-          TranslationPromptUtils.extractSourceText(lastUserMsg.content);
-      if (sourceText.isNotEmpty) {
-        _sourceController.text = sourceText;
-      }
-      _hasRestored = true;
-    }
+    restoreTranslationSource(ref, _sourceController);
   }
 
   @override
@@ -77,19 +57,6 @@ class _TranslationContentState extends ConsumerState<TranslationContent> {
 
   @override
   Widget build(BuildContext context) {
-    ref.listen<ChatState>(translationProvider, (prev, next) {
-      if (!_hasRestored && next.messages.isNotEmpty) {
-        final lastUserMsg = next.messages.lastWhere((m) => m.isUser,
-            orElse: () => Message(
-                content: '', isUser: true, id: '', timestamp: DateTime.now()));
-        final sourceText =
-            TranslationPromptUtils.extractSourceText(lastUserMsg.content);
-        if (sourceText.isNotEmpty) {
-          _sourceController.text = sourceText;
-          _hasRestored = true;
-        }
-      }
-    });
     final theme = fluent.FluentTheme.of(context);
     final l10n = AppLocalizations.of(context)!;
     final chatState = ref.watch(translationProvider);
@@ -350,13 +317,9 @@ class _TranslationContentState extends ConsumerState<TranslationContent> {
         ),
       );
     }
-    String sourceText = _sourceController.text;
-    if (sourceText.isEmpty && chatState.messages.isNotEmpty) {
-      final lastUserMsg = chatState.messages.lastWhere((m) => m.isUser,
-          orElse: () => Message(
-              content: '', isUser: true, id: '', timestamp: DateTime.now()));
-      sourceText = lastUserMsg.content;
-    }
+    final sourceText = _sourceController.text.isEmpty
+        ? lastTranslationSource(chatState) ?? ''
+        : _sourceController.text;
     final sourceLines = sourceText.split('\n');
     final targetLines = targetText.split('\n');
     final int itemCount = sourceLines.length > targetLines.length

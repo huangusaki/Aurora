@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:aurora/shared/utils/atomic_file.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -23,35 +24,34 @@ class McpBindingsStorage {
   }
 
   Future<McpBindingsData> load() async {
+    final file = await _configFile;
+    final String content;
     try {
-      final file = await _configFile;
-      if (!await file.exists()) return const McpBindingsData();
-
-      final content = await file.readAsString();
-      final decoded = jsonDecode(content);
-      if (decoded is! Map) return const McpBindingsData();
-
-      final map = decoded.map((k, v) => MapEntry('$k', v));
-      final rawAssistant = map['assistant'];
-      final rawSession = map['session'];
-
-      return McpBindingsData(
-        assistant: _parseOverrides(rawAssistant),
-        session: _parseOverrides(rawSession),
-      );
-    } catch (_) {
+      content = await file.readAsString();
+    } on PathNotFoundException {
       return const McpBindingsData();
     }
+    final decoded = jsonDecode(content);
+    if (decoded is! Map ||
+        decoded['assistant'] is! Map ||
+        decoded['session'] is! Map) {
+      throw const FormatException('Invalid MCP bindings');
+    }
+    return McpBindingsData(
+      assistant: _parseOverrides(decoded['assistant'] as Map),
+      session: _parseOverrides(decoded['session'] as Map),
+    );
   }
 
-  Map<String, List<String>> _parseOverrides(dynamic value) {
+  Map<String, List<String>> _parseOverrides(Map value) {
     final result = <String, List<String>>{};
-    if (value is! Map) return result;
     for (final entry in value.entries) {
       final key = entry.key.toString().trim();
-      if (key.isEmpty) continue;
+      if (key.isEmpty) throw const FormatException('Invalid MCP binding ID');
       final rawList = entry.value;
-      if (rawList is! List) continue;
+      if (rawList is! List) {
+        throw const FormatException('Invalid MCP binding selection');
+      }
       final ids = rawList
           .map((e) => e.toString().trim())
           .where((s) => s.isNotEmpty)
@@ -68,31 +68,6 @@ class McpBindingsStorage {
       'session': data.session,
     });
 
-    final file = await _configFile;
-    final dir = file.parent;
-    try {
-      if (!await dir.exists()) {
-        await dir.create(recursive: true);
-      }
-    } catch (_) {}
-
-    final tmp = File(p.join(dir.path, 'mcp_bindings.json.tmp'));
-    try {
-      await tmp.writeAsString(payload);
-      if (await file.exists()) {
-        try {
-          await file.delete();
-        } catch (_) {}
-      }
-      await tmp.rename(file.path);
-    } catch (_) {
-      try {
-        await file.writeAsString(payload);
-      } catch (_) {}
-      try {
-        if (await tmp.exists()) await tmp.delete();
-      } catch (_) {}
-    }
+    await writeAtomicText(await _configFile, payload);
   }
 }
-

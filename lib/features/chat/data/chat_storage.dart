@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:aurora/shared/utils/image_compression.dart';
 import 'package:aurora/shared/utils/message_meta_sanitizer.dart';
-import 'package:aurora/shared/utils/translation_prompt_utils.dart';
 import 'package:flutter/foundation.dart';
 import 'package:isar_community/isar.dart';
 import '../../settings/data/settings_storage.dart';
@@ -232,7 +231,7 @@ class ChatStorage {
         }
       }
     });
-    _messagesCache[sessionId] = List.of(messages);
+    invalidateCache(sessionId);
   }
 
   Future<List<Message>> loadHistory(String sessionId) async {
@@ -792,31 +791,6 @@ class ChatStorage {
       return true;
     }
     return false;
-  }
-
-  Future<void> sanitizeTranslationUserMessages() async {
-    const translationSessionId = 'translation';
-    final entities = await _isar.messageEntitys
-        .filter()
-        .sessionIdEqualTo(translationSessionId)
-        .isUserEqualTo(true)
-        .findAll();
-    if (entities.isEmpty) return;
-
-    final toUpdate = <MessageEntity>[];
-    for (final e in entities) {
-      final extracted = TranslationPromptUtils.extractSourceText(e.content);
-      if (extracted != e.content) {
-        e.content = extracted;
-        toUpdate.add(e);
-      }
-    }
-
-    if (toUpdate.isEmpty) return;
-    await _isar.writeTxn(() async {
-      await _isar.messageEntitys.putAll(toUpdate);
-    });
-    invalidateCache(translationSessionId);
   }
 
   Future<List<String>> loadSessionOrder() =>

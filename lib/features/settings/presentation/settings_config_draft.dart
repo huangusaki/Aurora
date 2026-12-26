@@ -16,7 +16,7 @@ SettingsParamValueType detectSettingsParamValueType(dynamic value) {
   if (value is num) {
     return SettingsParamValueType.number;
   }
-  if (value is Map || value is List) {
+  if (value == null || value is Map || value is List) {
     return SettingsParamValueType.json;
   }
   return SettingsParamValueType.string;
@@ -110,7 +110,7 @@ class SettingsConfigDraft {
     );
   }
 
-  Map<String, dynamic> _settings;
+  final Map<String, dynamic> _settings;
   bool thinkingEnabled;
   String thinkingMode;
 
@@ -119,23 +119,19 @@ class SettingsConfigDraft {
   final TextEditingController maxTokensController;
   final TextEditingController contextLengthController;
 
-  Map<String, dynamic> get settings => Map<String, dynamic>.from(_settings);
-
   Map<String, dynamic> get customParams => Map<String, dynamic>.fromEntries(
         _settings.entries.where((entry) => !entry.key.startsWith('_aurora_')),
       );
 
-  Map<String, dynamic> buildSettings({
-    Map<String, dynamic>? customParams,
-  }) {
+  set customParams(Map<String, dynamic> values) {
+    _settings.removeWhere((key, _) => !key.startsWith('_aurora_'));
+    _settings.addAll(values);
+  }
+
+  Map<String, dynamic> buildSettings() {
     final nextSettings = Map<String, dynamic>.from(_settings)
       ..remove('_aurora_thinking_config')
       ..remove('_aurora_generation_config');
-
-    if (customParams != null) {
-      nextSettings.removeWhere((key, _) => !key.startsWith('_aurora_'));
-      nextSettings.addAll(customParams);
-    }
 
     final thinkingBudget = thinkingBudgetController.text.trim();
     if (thinkingEnabled) {
@@ -159,20 +155,7 @@ class SettingsConfigDraft {
       };
     }
 
-    _settings = Map<String, dynamic>.from(nextSettings);
-    return settings;
-  }
-
-  void replaceSettings(Map<String, dynamic> settings) {
-    final refreshed = SettingsConfigDraft.fromSettings(settings);
-    thinkingEnabled = refreshed.thinkingEnabled;
-    thinkingMode = refreshed.thinkingMode;
-    thinkingBudgetController.text = refreshed.thinkingBudgetController.text;
-    temperatureController.text = refreshed.temperatureController.text;
-    maxTokensController.text = refreshed.maxTokensController.text;
-    contextLengthController.text = refreshed.contextLengthController.text;
-    _settings = refreshed._settings;
-    refreshed.dispose();
+    return nextSettings;
   }
 
   void dispose() {

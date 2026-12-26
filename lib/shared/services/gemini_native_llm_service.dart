@@ -12,7 +12,7 @@ import '../utils/file_snapshot_cache.dart';
 import '../utils/llm_stream_log_accumulator.dart';
 import 'attachment_mime.dart';
 import 'capability_route_resolver.dart';
-import 'gemini_native_endpoint.dart';
+import 'chat_capability_handlers.dart';
 import 'llm_service.dart';
 import 'llm_service_config.dart';
 import 'llm_transport_mode.dart';
@@ -36,7 +36,7 @@ bool _isGemini3ImageModel(String modelName) {
   return _gemini3ImageModelPattern.hasMatch(normalized);
 }
 
-class GeminiNativeLlmService implements LLMService {
+class GeminiNativeLlmService implements RoutedChatHandler {
   final Dio _dio;
   final SettingsState _settings;
   final FileSnapshotCache<List<Map<String, dynamic>>> _attachmentPartsCache =
@@ -57,36 +57,6 @@ class GeminiNativeLlmService implements LLMService {
 
   Duration _resolveRequestTimeout() {
     return Duration(seconds: _settings.llmRequestTimeoutSeconds);
-  }
-
-  String _resolveNativeBaseUrl({
-    required ProviderConfig provider,
-    required Map<String, dynamic> activeParams,
-  }) {
-    final override = activeParams[auroraTransportBaseUrlKey]?.toString().trim();
-    if (override != null && override.isNotEmpty) {
-      return normalizeGeminiNativeBaseUrl(override);
-    }
-
-    final providerBase = provider.baseUrl.trim();
-    if (providerBase.isNotEmpty) {
-      if (providerBase.toLowerCase().contains('api.openai.com')) {
-        return officialGeminiNativeBaseUrl;
-      }
-      return normalizeGeminiNativeBaseUrl(providerBase);
-    }
-    return officialGeminiNativeBaseUrl;
-  }
-
-  String _resolveNativeApiKey({
-    required ProviderConfig provider,
-    required Map<String, dynamic> activeParams,
-  }) {
-    final override = activeParams[auroraTransportApiKeyKey]?.toString().trim();
-    if (override != null && override.isNotEmpty) {
-      return override;
-    }
-    return provider.apiKey;
   }
 
   Object? _summarizePayloadForLog(
@@ -962,33 +932,17 @@ class GeminiNativeLlmService implements LLMService {
     List<Message> messages, {
     List<Map<String, dynamic>>? tools,
     String? toolChoice,
-    String? model,
-    String? providerId,
+    required String model,
+    required ProviderConfig provider,
+    required ResolvedCapabilityRoute route,
     CancelToken? cancelToken,
   }) async* {
-    final resolved = LlmServiceConfig.resolveTarget(
-      settings: _settings,
-      providerId: providerId,
-      requestedModel: model,
-    );
-    final provider = resolved.provider;
-    final selectedModel = resolved.selectedModel;
-    if (selectedModel == null) {
-      yield LLMResponseChunk(
-        content: LlmServiceConfig.missingModelMessage(_settings),
-      );
-      return;
-    }
-
     final activeParams = LlmServiceConfig.buildActiveParams(
       provider: provider,
-      selectedModel: selectedModel,
+      selectedModel: model,
     );
-    final apiKey = _resolveNativeApiKey(
-      provider: provider,
-      activeParams: activeParams,
-    );
-    if (apiKey.isEmpty) {
+    final apiKey = route.effectiveApiKey(provider);
+    if (apiKey.trim().isEmpty && route.authMode != RouteAuthMode.none) {
       yield LLMResponseChunk(
         content: LlmServiceConfig.emptyApiKeyMessage(_settings),
       );
@@ -996,29 +950,17 @@ class GeminiNativeLlmService implements LLMService {
     }
     LlmStreamLogAccumulator? streamLog;
 
-    var route = const CapabilityRouteResolver().resolve(
-      provider: provider,
-      capability: ProviderCapability.chat,
-      modelName: selectedModel,
-      forcePreset: ProtocolPreset.geminiNativeGenerateContent,
-    );
-    route = route.copyWith(
-      baseUrl: _resolveNativeBaseUrl(
-        provider: provider,
-        activeParams: activeParams,
-      ),
-    );
     final uri = route.buildUri(
-      model: selectedModel,
+      model: model,
       stream: true,
-      apiKey: route.effectiveApiKey(provider),
+      apiKey: apiKey,
     );
 
     try {
       final requestData = await _buildRequestData(
         messages: messages,
         provider: provider,
-        selectedModel: selectedModel,
+        selectedModel: model,
         activeParams: activeParams,
         tools: tools,
         toolChoice: toolChoice,
@@ -1026,7 +968,7 @@ class GeminiNativeLlmService implements LLMService {
       final timeout = _resolveRequestTimeout();
       streamLog = LlmStreamLogAccumulator(
         providerId: provider.id,
-        model: selectedModel,
+        model: model,
       );
 
       _logRequest(uri, requestData);
@@ -1051,125 +993,115 @@ class GeminiNativeLlmService implements LLMService {
       final responseBody = response.data;
       if (responseBody == null) return;
 
-      final stream =
-          responseBody.stream.cast<List<int>>().transform(utf8.decoder);
-      var lineBuffer = '';
+      final lines = responseBody.stream
+          .cast<List<int>>()
+          .transform(utf8.decoder)
+          .transform(const LineSplitter());
       var emittedContent = '';
       var emittedReasoning = '';
       String? emittedFinishReason;
       final emittedToolNames = <int, String>{};
       final emittedToolArgs = <int, String>{};
       final emittedToolIds = <int, String>{};
-      var done = false;
 
-      await for (final chunk in stream) {
-        lineBuffer += chunk;
-
-        while (lineBuffer.contains('\n')) {
-          final newlineIndex = lineBuffer.indexOf('\n');
-          final rawLine = lineBuffer.substring(0, newlineIndex);
-          lineBuffer = lineBuffer.substring(newlineIndex + 1);
-
-          final line = rawLine.trim();
-          if (line.isEmpty || !line.startsWith('data:')) {
-            continue;
-          }
-
-          final data = line.substring(5).trim();
-          if (data.isEmpty) continue;
-          if (data == '[DONE]') {
-            streamLog.recordDoneMarkerSeen();
-            done = true;
-            break;
-          }
-
-          dynamic parsed;
-          try {
-            parsed = jsonDecode(data);
-            streamLog.recordSseEvent();
-          } catch (_) {
-            streamLog.recordParseError();
-            AppLogger.warn(
-              'LLM',
-              'Failed to parse Gemini SSE payload',
-              category: 'STREAM_PARSE',
-              data: {'payload': data},
-            );
-            continue;
-          }
-
-          final usageChunk = _usageChunkFromUsageMetadata(
-            parsed is Map ? parsed['usageMetadata'] : null,
-          );
-          if (usageChunk != null) {
-            streamLog.recordUsage(
-              usage: usageChunk.usage,
-              promptTokens: usageChunk.promptTokens,
-              completionTokens: usageChunk.completionTokens,
-              reasoningTokens: usageChunk.reasoningTokens,
-            );
-            streamLog.recordEmission();
-            yield usageChunk;
-          }
-
-          final responseView = _extractResponseView(parsed);
-          final incomingContent = responseView.content ?? '';
-          final incomingReasoning = responseView.reasoning ?? '';
-
-          final contentDelta = _streamDelta(
-            previous: emittedContent,
-            incoming: incomingContent,
-          );
-          final reasoningDelta = _streamDelta(
-            previous: emittedReasoning,
-            incoming: incomingReasoning,
-          );
-          emittedContent = _mergeStreamState(
-            previous: emittedContent,
-            incoming: incomingContent,
-          );
-          emittedReasoning = _mergeStreamState(
-            previous: emittedReasoning,
-            incoming: incomingReasoning,
-          );
-
-          final toolCallDelta = _diffToolCallChunks(
-            incoming: responseView.toolCalls,
-            emittedNames: emittedToolNames,
-            emittedArgs: emittedToolArgs,
-            emittedIds: emittedToolIds,
-          );
-
-          String? finishReason;
-          if (responseView.finishReason != null &&
-              responseView.finishReason != emittedFinishReason) {
-            finishReason = responseView.finishReason;
-            emittedFinishReason = responseView.finishReason;
-          }
-
-          if (contentDelta.isEmpty &&
-              reasoningDelta.isEmpty &&
-              (toolCallDelta == null || toolCallDelta.isEmpty) &&
-              responseView.images.isEmpty &&
-              finishReason == null) {
-            continue;
-          }
-
-          streamLog.recordEmission(
-            content: contentDelta.isEmpty ? null : contentDelta,
-            reasoning: reasoningDelta.isEmpty ? null : reasoningDelta,
-            imageCount: responseView.images.length,
-            finishReason: finishReason,
-          );
-          yield LLMResponseChunk(
-            content: contentDelta.isEmpty ? null : contentDelta,
-            reasoning: reasoningDelta.isEmpty ? null : reasoningDelta,
-            toolCalls: toolCallDelta,
-            images: responseView.images,
-            finishReason: finishReason,
-          );
+      await for (final rawLine in lines) {
+        final line = rawLine.trim();
+        if (line.isEmpty || !line.startsWith('data:')) {
+          continue;
         }
-        if (done) break;
+
+        final data = line.substring(5).trim();
+        if (data.isEmpty) continue;
+        if (data == '[DONE]') {
+          streamLog.recordDoneMarkerSeen();
+          break;
+        }
+
+        dynamic parsed;
+        try {
+          parsed = jsonDecode(data);
+          streamLog.recordSseEvent();
+        } catch (_) {
+          streamLog.recordParseError();
+          AppLogger.warn(
+            'LLM',
+            'Failed to parse Gemini SSE payload',
+            category: 'STREAM_PARSE',
+            data: {'payload': data},
+          );
+          continue;
+        }
+
+        final usageChunk = _usageChunkFromUsageMetadata(
+          parsed is Map ? parsed['usageMetadata'] : null,
+        );
+        if (usageChunk != null) {
+          streamLog.recordUsage(
+            usage: usageChunk.usage,
+            promptTokens: usageChunk.promptTokens,
+            completionTokens: usageChunk.completionTokens,
+            reasoningTokens: usageChunk.reasoningTokens,
+          );
+          streamLog.recordEmission();
+          yield usageChunk;
+        }
+
+        final responseView = _extractResponseView(parsed);
+        final incomingContent = responseView.content ?? '';
+        final incomingReasoning = responseView.reasoning ?? '';
+
+        final contentDelta = _streamDelta(
+          previous: emittedContent,
+          incoming: incomingContent,
+        );
+        final reasoningDelta = _streamDelta(
+          previous: emittedReasoning,
+          incoming: incomingReasoning,
+        );
+        emittedContent = _mergeStreamState(
+          previous: emittedContent,
+          incoming: incomingContent,
+        );
+        emittedReasoning = _mergeStreamState(
+          previous: emittedReasoning,
+          incoming: incomingReasoning,
+        );
+
+        final toolCallDelta = _diffToolCallChunks(
+          incoming: responseView.toolCalls,
+          emittedNames: emittedToolNames,
+          emittedArgs: emittedToolArgs,
+          emittedIds: emittedToolIds,
+        );
+
+        String? finishReason;
+        if (responseView.finishReason != null &&
+            responseView.finishReason != emittedFinishReason) {
+          finishReason = responseView.finishReason;
+          emittedFinishReason = responseView.finishReason;
+        }
+
+        if (contentDelta.isEmpty &&
+            reasoningDelta.isEmpty &&
+            (toolCallDelta == null || toolCallDelta.isEmpty) &&
+            responseView.images.isEmpty &&
+            finishReason == null) {
+          continue;
+        }
+
+        streamLog.recordEmission(
+          content: contentDelta.isEmpty ? null : contentDelta,
+          reasoning: reasoningDelta.isEmpty ? null : reasoningDelta,
+          imageCount: responseView.images.length,
+          finishReason: finishReason,
+        );
+        yield LLMResponseChunk(
+          content: contentDelta.isEmpty ? null : contentDelta,
+          reasoning: reasoningDelta.isEmpty ? null : reasoningDelta,
+          toolCalls: toolCallDelta,
+          images: responseView.images,
+          finishReason: finishReason,
+        );
       }
       streamLog.logCompleted();
     } on DioException catch (e) {
@@ -1198,60 +1130,33 @@ class GeminiNativeLlmService implements LLMService {
     List<Message> messages, {
     List<Map<String, dynamic>>? tools,
     String? toolChoice,
-    String? model,
-    String? providerId,
+    required String model,
+    required ProviderConfig provider,
+    required ResolvedCapabilityRoute route,
     CancelToken? cancelToken,
   }) async {
-    final resolved = LlmServiceConfig.resolveTarget(
-      settings: _settings,
-      providerId: providerId,
-      requestedModel: model,
-    );
-    final provider = resolved.provider;
-    final selectedModel = resolved.selectedModel;
-    if (selectedModel == null) {
-      return LLMResponseChunk(
-        content: LlmServiceConfig.missingModelMessage(_settings),
-      );
-    }
-
     final activeParams = LlmServiceConfig.buildActiveParams(
       provider: provider,
-      selectedModel: selectedModel,
+      selectedModel: model,
     );
-    final apiKey = _resolveNativeApiKey(
-      provider: provider,
-      activeParams: activeParams,
-    );
-    if (apiKey.isEmpty) {
+    final apiKey = route.effectiveApiKey(provider);
+    if (apiKey.trim().isEmpty && route.authMode != RouteAuthMode.none) {
       return LLMResponseChunk(
         content: LlmServiceConfig.emptyApiKeyMessage(_settings),
       );
     }
 
-    var route = const CapabilityRouteResolver().resolve(
-      provider: provider,
-      capability: ProviderCapability.chat,
-      modelName: selectedModel,
-      forcePreset: ProtocolPreset.geminiNativeGenerateContent,
-    );
-    route = route.copyWith(
-      baseUrl: _resolveNativeBaseUrl(
-        provider: provider,
-        activeParams: activeParams,
-      ),
-    );
     final uri = route.buildUri(
-      model: selectedModel,
+      model: model,
       stream: false,
-      apiKey: route.effectiveApiKey(provider),
+      apiKey: apiKey,
     );
 
     try {
       final requestData = await _buildRequestData(
         messages: messages,
         provider: provider,
-        selectedModel: selectedModel,
+        selectedModel: model,
         activeParams: activeParams,
         tools: tools,
         toolChoice: toolChoice,

@@ -15,14 +15,8 @@ class AssistantState {
     this.isLoading = false,
   });
 
-  Assistant? get selectedAssistant {
-    if (selectedAssistantId == null) return null;
-    try {
-      return assistants.firstWhere((a) => a.id == selectedAssistantId);
-    } catch (_) {
-      return null;
-    }
-  }
+  Assistant? get selectedAssistant =>
+      assistants.where((assistant) => assistant.id == selectedAssistantId).firstOrNull;
 
   AssistantState copyWith({
     List<Assistant>? assistants,

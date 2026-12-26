@@ -10,36 +10,6 @@ enum MergeStrategy {
   bySpeed,
 }
 
-class ParallelSearchConfig {
-  const ParallelSearchConfig({
-    this.maxConcurrency = 5,
-    this.failFast = false,
-    this.minResults = 5,
-    this.maxWaitTime = const Duration(seconds: 10),
-    this.mergeStrategy = MergeStrategy.interleave,
-    this.deduplicate = true,
-    this.engineTimeout = const Duration(seconds: 5),
-  });
-  final int maxConcurrency;
-  final bool failFast;
-  final int minResults;
-  final Duration maxWaitTime;
-  final MergeStrategy mergeStrategy;
-  final bool deduplicate;
-  final Duration engineTimeout;
-  static const fast = ParallelSearchConfig(
-    maxConcurrency: 3,
-    minResults: 3,
-    maxWaitTime: Duration(seconds: 5),
-  );
-  static const comprehensive = ParallelSearchConfig(
-    maxConcurrency: 10,
-    minResults: 20,
-    maxWaitTime: Duration(seconds: 15),
-    mergeStrategy: MergeStrategy.byRelevance,
-  );
-}
-
 class EngineResult<T extends SearchResult> {
   const EngineResult({
     required this.engine,

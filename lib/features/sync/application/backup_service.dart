@@ -216,16 +216,7 @@ class BackupService {
 
     // Convert to Backup DTOs
     final sessionBackups = sessions
-        .map((s) => SessionBackup(
-              sessionId: s.sessionId,
-              title: s.title,
-              lastMessageTime: s.lastMessageTime,
-              snippet: s.snippet,
-              topicId: s.topicId,
-              topicName: s.topicId != null ? topicMap[s.topicId] : null,
-              presetId: s.presetId,
-              totalTokens: s.totalTokens,
-            ))
+        .map((s) => SessionBackup.fromEntity(s, topicName: topicMap[s.topicId]))
         .toList();
 
     final messageBackups = messages
@@ -456,33 +447,15 @@ class BackupService {
 
       // 2. Merge Sessions
       for (final s in backup.sessions) {
-        final existing = await isar.sessionEntitys
-            .filter()
-            .sessionIdEqualTo(s.sessionId)
-            .findFirst();
-
-        // Re-mapping topic ID
-        int? localTopicId;
-        if (s.topicName != null) {
-          localTopicId = topicMap[s.topicName];
-        }
-
+        final existing = await isar.sessionEntitys.getBySessionId(s.sessionId);
+        final localTopicId = topicMap[s.topicName];
         if (existing == null) {
-          // Create new session
-          await isar.sessionEntitys.put(SessionEntity()
-            ..sessionId = s.sessionId
-            ..title = s.title
-            ..lastMessageTime = s.lastMessageTime
-            ..snippet = s.snippet
-            ..topicId = localTopicId
-            ..presetId = s.presetId
-            ..totalTokens = s.totalTokens);
-        } else {
-          // Update existing session's topicId if it's missing but backup has it
-          if (existing.topicId == null && localTopicId != null) {
-            existing.topicId = localTopicId;
-            await isar.sessionEntitys.put(existing);
-          }
+          await isar.sessionEntitys.put(s.toEntity(localTopicId: localTopicId));
+        } else if ((existing.topicId == null && localTopicId != null) ||
+            (existing.parentSessionId == null && s.parentSessionId != null)) {
+          existing.topicId ??= localTopicId;
+          existing.parentSessionId ??= s.parentSessionId;
+          await isar.sessionEntitys.put(existing);
         }
       }
 

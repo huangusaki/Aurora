@@ -26,11 +26,7 @@ class MergedGroupItem extends DisplayItem {
 
 Future<Directory> getAttachmentsDir() async {
   final appDir = await getApplicationSupportDirectory();
-  final attachmentsDir = Directory(p.join(appDir.path, 'attachments'));
-  if (!await attachmentsDir.exists()) {
-    await attachmentsDir.create(recursive: true);
-  }
-  return attachmentsDir;
+  return Directory(p.join(appDir.path, 'attachments')).create(recursive: true);
 }
 
 class ActionButton extends StatelessWidget {

@@ -481,15 +481,11 @@ class _MobileSettingsPageState extends ConsumerState<MobileSettingsPage> {
       builder: (ctx) => _ModelConfigDialog(
         modelName: modelName,
         initialSettings: currentSettings,
-        onSave: (newSettings) {
-          final updatedModelSettings =
-              Map<String, Map<String, dynamic>>.from(provider.modelSettings);
-          updatedModelSettings[modelName] = newSettings;
-          ref.read(settingsProvider.notifier).updateProvider(
-                id: provider.id,
-                modelSettings: updatedModelSettings,
-              );
-        },
+        onSave: (settings) => ref.read(settingsProvider.notifier).updateModelSettings(
+          providerId: provider.id,
+          modelName: modelName,
+          settings: settings,
+        ),
       ),
     );
   }
@@ -704,17 +700,11 @@ class _ModelConfigDialog extends StatefulWidget {
 
 class _ModelConfigDialogState extends State<_ModelConfigDialog> {
   late SettingsConfigDraft _draft;
-  late Map<String, dynamic> _modelSettings;
 
   @override
   void initState() {
     super.initState();
-    _loadSettings();
-  }
-
-  void _loadSettings() {
-    _modelSettings = Map<String, dynamic>.from(widget.initialSettings);
-    _draft = SettingsConfigDraft.fromSettings(_modelSettings);
+    _draft = SettingsConfigDraft.fromSettings(widget.initialSettings);
   }
 
   @override
@@ -728,19 +718,12 @@ class _ModelConfigDialogState extends State<_ModelConfigDialog> {
     String? thinkingMode,
     Map<String, dynamic>? customParams,
   }) {
-    if (thinkingEnabled != null) {
-      _draft.thinkingEnabled = thinkingEnabled;
-    }
-    if (thinkingMode != null) {
-      _draft.thinkingMode = thinkingMode;
-    }
-    final newSettings = _draft.buildSettings(customParams: customParams);
-
     setState(() {
-      _modelSettings = newSettings;
+      if (thinkingEnabled != null) _draft.thinkingEnabled = thinkingEnabled;
+      if (thinkingMode != null) _draft.thinkingMode = thinkingMode;
+      if (customParams != null) _draft.customParams = customParams;
     });
-
-    widget.onSave(newSettings);
+    widget.onSave(_draft.buildSettings());
   }
 
   Future<void> _showEditDialog([String? key, dynamic value]) async {
@@ -1097,12 +1080,7 @@ class _ParameterConfigDialogState extends State<_ParameterConfigDialog> {
       final val = widget.initialValue;
       _type = detectSettingsParamValueType(val);
       if (_type == SettingsParamValueType.json) {
-        try {
-          _valueController.text =
-              const JsonEncoder.withIndent('  ').convert(val);
-        } catch (_) {
-          _valueController.text = jsonEncode(val);
-        }
+        _valueController.text = const JsonEncoder.withIndent('  ').convert(val);
       } else {
         _valueController.text = val.toString();
       }
@@ -1194,10 +1172,10 @@ class _ParameterConfigDialogState extends State<_ParameterConfigDialog> {
                       final value = parseSettingsParamValue(_type, valueStr);
                       widget.onSave(key, value);
                       Navigator.pop(context);
-                    } catch (e) {
+                    } on FormatException {
                       showAuroraNotice(
                         context,
-                        '${l10n.formatError}: $e',
+                        l10n.invalidParamValue,
                         icon: Icons.error_outline_rounded,
                       );
                     }
@@ -1329,21 +1307,17 @@ class _GlobalConfigBottomSheetState
   void _saveSettings({
     bool? thinkingEnabled,
     String? thinkingMode,
+    Map<String, dynamic>? customParams,
   }) {
-    if (thinkingEnabled != null) {
-      _draft.thinkingEnabled = thinkingEnabled;
-    }
-    if (thinkingMode != null) {
-      _draft.thinkingMode = thinkingMode;
-    }
-    _persist();
-    setState(() {});
-  }
-
-  void _saveCustomParams(Map<String, dynamic> newParams) {
-    _draft.buildSettings(customParams: newParams);
-    _persist();
-    setState(() {});
+    setState(() {
+      if (thinkingEnabled != null) _draft.thinkingEnabled = thinkingEnabled;
+      if (thinkingMode != null) _draft.thinkingMode = thinkingMode;
+      if (customParams != null) _draft.customParams = customParams;
+    });
+    ref.read(settingsProvider.notifier).updateProvider(
+      id: widget.provider.id,
+      globalSettings: _draft.buildSettings(),
+    );
   }
 
   void _saveExclusions(List<String> newExclusions) {
@@ -1353,15 +1327,6 @@ class _GlobalConfigBottomSheetState
     ref.read(settingsProvider.notifier).updateProvider(
           id: widget.provider.id,
           globalExcludeModels: _excludedModels,
-        );
-  }
-
-  void _persist() {
-    final newGlobalSettings = _draft.buildSettings();
-
-    ref.read(settingsProvider.notifier).updateProvider(
-          id: widget.provider.id,
-          globalSettings: newGlobalSettings,
         );
   }
 
@@ -1390,7 +1355,7 @@ class _GlobalConfigBottomSheetState
             newParams.remove(key);
           }
           newParams[k] = v;
-          _saveCustomParams(newParams);
+          _saveSettings(customParams: newParams);
           Navigator.pop(ctx);
         },
       ),
@@ -1400,7 +1365,7 @@ class _GlobalConfigBottomSheetState
   void _removeParam(String key) {
     final newParams = _draft.customParams;
     newParams.remove(key);
-    _saveCustomParams(newParams);
+    _saveSettings(customParams: newParams);
   }
 
   @override
@@ -1701,7 +1666,7 @@ class _GlobalConfigBottomSheetState
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              _formatValue(value),
+              formatSettingsParamValue(value),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -1730,10 +1695,7 @@ class _GlobalConfigBottomSheetState
     );
   }
 
-  String _formatValue(dynamic value) {
-    if (value is String) return '"$value"';
-    return jsonEncode(value);
-  }
+
 }
 
 class _ExclusionPicker extends StatefulWidget {

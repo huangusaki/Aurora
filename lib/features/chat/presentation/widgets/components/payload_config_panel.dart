@@ -1,3 +1,4 @@
+import 'package:aurora/features/settings/presentation/gemini_native_tools_fields.dart';
 import 'package:aurora/features/settings/presentation/settings_provider.dart';
 import 'package:aurora/l10n/app_localizations.dart';
 import 'package:aurora/shared/services/llm_transport_mode.dart';
@@ -88,18 +89,6 @@ class _PayloadConfigPanelState extends ConsumerState<PayloadConfigPanel> {
         );
   }
 
-  bool _toBool(dynamic value) {
-    if (value is bool) return value;
-    if (value is num) return value != 0;
-    if (value == null) return false;
-    final normalized = value.toString().trim().toLowerCase();
-    return normalized == '1' ||
-        normalized == 'true' ||
-        normalized == 'yes' ||
-        normalized == 'on';
-  }
-
-  /// 构建统一的卡片式配置区块，与 GlobalConfigDialog 风格一致
   Widget _buildSectionCard({
     required String title,
     required IconData icon,
@@ -135,32 +124,6 @@ class _PayloadConfigPanelState extends ConsumerState<PayloadConfigPanel> {
             const SizedBox(height: 12),
             child,
           ],
-        ],
-      ),
-    );
-  }
-
-  /// 构建行内开关控件，用于 Gemini 原生工具等场景
-  Widget _buildToggleRow({
-    required String label,
-    required bool checked,
-    required ValueChanged<bool> onChanged,
-  }) {
-    final theme = FluentTheme.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                color: theme.resources.textFillColorPrimary,
-              ),
-            ),
-          ),
-          ToggleSwitch(checked: checked, onChanged: onChanged),
         ],
       ),
     );
@@ -346,7 +309,6 @@ class _PayloadConfigPanelState extends ConsumerState<PayloadConfigPanel> {
 
   Widget _buildReasoningConfig(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final theme = FluentTheme.of(context);
     final settings = ref.watch(settingsProvider);
     final provider = settings.providers.firstWhere(
       (item) => item.id == widget.providerId,
@@ -358,33 +320,8 @@ class _PayloadConfigPanelState extends ConsumerState<PayloadConfigPanel> {
         _modelSettings['_aurora_generation_config'] ?? {});
     final showGeminiNativeTools =
         provider.providerFamily == ProviderModelFamily.geminiNative;
-    final nativeToolRaw = _modelSettings[auroraGeminiNativeToolsKey];
-    final nativeToolMap = nativeToolRaw is Map
-        ? Map<String, dynamic>.from(nativeToolRaw)
-        : <String, dynamic>{};
-    final nativeGoogleSearch =
-        _toBool(nativeToolMap[auroraGeminiNativeGoogleSearchKey]);
-    final nativeUrlContext =
-        _toBool(nativeToolMap[auroraGeminiNativeUrlContextKey]);
-    final nativeCodeExecution =
-        _toBool(nativeToolMap[auroraGeminiNativeCodeExecutionKey]);
-
     final bool thinkingEnabled = thinkingConfig['enabled'] == true;
     final String thinkingMode = thinkingConfig['mode']?.toString() ?? 'auto';
-
-    void saveNativeTools({
-      bool? googleSearch,
-      bool? urlContext,
-      bool? codeExecution,
-    }) {
-      final config = GeminiNativeToolsConfig(
-        googleSearch: googleSearch ?? nativeGoogleSearch,
-        urlContext: urlContext ?? nativeUrlContext,
-        codeExecution: codeExecution ?? nativeCodeExecution,
-      );
-      final newSettings = withGeminiNativeTools(_modelSettings, config);
-      _saveSettings(newSettings);
-    }
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -394,43 +331,10 @@ class _PayloadConfigPanelState extends ConsumerState<PayloadConfigPanel> {
           _buildSectionCard(
             title: l10n.geminiNativeTools,
             icon: AuroraIcons.skills,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _buildToggleRow(
-                  label: l10n.geminiNativeGoogleSearch,
-                  checked: nativeGoogleSearch,
-                  onChanged: (v) => saveNativeTools(googleSearch: v),
-                ),
-                _buildToggleRow(
-                  label: l10n.geminiNativeUrlContext,
-                  checked: nativeUrlContext,
-                  onChanged: (v) => saveNativeTools(urlContext: v),
-                ),
-                _buildToggleRow(
-                  label: l10n.geminiNativeCodeExecution,
-                  checked: nativeCodeExecution,
-                  onChanged: (v) => saveNativeTools(codeExecution: v),
-                ),
-                const SizedBox(height: 6),
-                Container(
-                  width: double.infinity,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: theme.resources.subtleFillColorSecondary,
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    l10n.geminiNativeSearchDisablesLegacySearch,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: theme.resources.textFillColorPrimary
-                          .withValues(alpha: 0.7),
-                    ),
-                  ),
-                ),
-              ],
+            child: GeminiNativeToolsFields(
+              value: resolveGeminiNativeToolsFromSettings(_modelSettings),
+              onChanged: (value) =>
+                  _saveSettings(withGeminiNativeTools(_modelSettings, value)),
             ),
           ),
           const SizedBox(height: 8),

@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:aurora/l10n/app_localizations.dart';
 import 'package:flutter/widgets.dart';
 import 'package:aurora/shared/riverpod_legacy.dart';
@@ -8,13 +6,11 @@ import '../../../shared/services/model_routed_llm_service.dart';
 import '../../settings/presentation/settings_provider.dart';
 import '../application/cleaner_orchestrator.dart';
 import '../application/cleaner_policy_engine.dart';
-import '../application/heuristic_cleaner_ai_advisor.dart';
 import '../application/heuristic_cleaner_directory_planner.dart';
 import '../application/llm_cleaner_ai_advisor.dart';
 import '../application/llm_cleaner_directory_planner.dart';
 import '../data/cleaner_scan_service.dart';
 import '../data/soft_delete_executor.dart';
-import '../domain/cleaner_ai_advisor.dart';
 import '../domain/cleaner_directory_planner.dart';
 import '../domain/cleaner_models.dart';
 import '../domain/cleaner_services.dart';
@@ -33,17 +29,9 @@ final cleanerPolicyEngineProvider = Provider<CleanerPolicyEngine>((ref) {
   return const CleanerPolicyEngine();
 });
 
-final cleanerFallbackAdvisorProvider = Provider<CleanerAiAdvisor>((ref) {
-  return const HeuristicCleanerAiAdvisor();
-});
-
-final cleanerAiAdvisorProvider = Provider<CleanerAiAdvisor>((ref) {
-  final settings = ref.watch(settingsProvider);
-  final fallbackAdvisor = ref.watch(cleanerFallbackAdvisorProvider);
-  final llmService = ModelRoutedLlmService(settings);
+final cleanerAiAdvisorProvider = Provider<LlmCleanerAiAdvisor>((ref) {
   return LlmCleanerAiAdvisor(
-    llmService: llmService,
-    fallbackAdvisor: fallbackAdvisor,
+    llmService: ModelRoutedLlmService(ref.watch(settingsProvider)),
   );
 });
 
@@ -72,9 +60,6 @@ final cleanerDirectoryPlannerProvider =
 
 final cleanerOrchestratorProvider = Provider<CleanerOrchestrator>((ref) {
   return CleanerOrchestrator(
-    scanner: ref.watch(cleanerScannerProvider),
-    aiAdvisor: ref.watch(cleanerAiAdvisorProvider),
-    policyEngine: ref.watch(cleanerPolicyEngineProvider),
     deleteExecutor: ref.watch(cleanerDeleteExecutorProvider),
   );
 });
@@ -144,13 +129,9 @@ const Object _cleanerSentinel = Object();
 class CleanerNotifier extends StateNotifier<CleanerState> {
   final Ref _ref;
 
-  bool _stopRequested = false;
-  CleanerScanOptions? _lastOptions;
-  CleanerAiContext? _lastContext;
-  List<CleanerCandidate>? _sessionCandidates;
-  bool _resumeRequiresRescan = false;
-  final Map<String, CleanerAiSuggestion> _sessionSuggestionsById =
-      <String, CleanerAiSuggestion>{};
+  CleanerScanOptions? _rescanOptions;
+  late CleanerAiContext _context;
+  final _pending = <String, CleanerCandidate>{};
 
   CleanerNotifier(this._ref) : super(const CleanerState());
 
@@ -159,13 +140,9 @@ class CleanerNotifier extends StateNotifier<CleanerState> {
   }) async {
     if (state.isAnalyzing) return;
 
-    final orchestrator = _ref.read(cleanerOrchestratorProvider);
-    _lastOptions = options;
-    _lastContext = _buildAiContext();
-    _sessionCandidates = null;
-    _resumeRequiresRescan = false;
-    _sessionSuggestionsById.clear();
-    _stopRequested = false;
+    _rescanOptions = null;
+    _context = _buildAiContext();
+    _pending.clear();
 
     state = state.copyWith(
       isAnalyzing: true,
@@ -180,99 +157,35 @@ class CleanerNotifier extends StateNotifier<CleanerState> {
     );
 
     try {
-      final candidates = await orchestrator.scan(
-        options,
-        shouldStop: _isStopRequested,
-      );
-      _sessionCandidates = candidates;
-
-      if (_stopRequested) {
-        _stopRequested = false;
-        _resumeRequiresRescan = true;
-        _sessionCandidates = null;
-        _sessionSuggestionsById.clear();
+      final candidates = await _ref.read(cleanerScannerProvider).scan(
+            options,
+            shouldStop: _isStopRequested,
+          );
+      final policy = _ref.read(cleanerPolicyEngineProvider);
+      final reviews = {
+        for (final candidate in candidates)
+          candidate.id: policy.pendingReview(candidate, _context.language),
+      };
+      if (state.stopRequested || candidates.isEmpty) {
+        if (state.stopRequested) _rescanOptions = options;
         state = state.copyWith(
           isAnalyzing: false,
-          canContinueAnalyze: candidates.isNotEmpty,
+          canContinueAnalyze: _rescanOptions != null,
           stopRequested: false,
-          processedCandidates: 0,
-          totalCandidates: candidates.length,
-          processedBatches: 0,
-          totalBatches: 0,
-          runResult: orchestrator.reviewCandidates(
-            candidates: candidates,
-            suggestions: const <CleanerAiSuggestion>[],
-            languageCode: _effectiveLanguageCode,
-          ),
+          totalCandidates: reviews.length,
+          runResult: _ref
+              .read(cleanerOrchestratorProvider)
+              .summarize(reviews.values.toList()),
         );
         return;
       }
 
-      if (candidates.isEmpty) {
-        _stopRequested = false;
-        state = state.copyWith(
-          isAnalyzing: false,
-          canContinueAnalyze: false,
-          stopRequested: false,
-          runResult: CleanerRunResult.empty(),
-        );
-        return;
+      for (final candidate in candidates) {
+        _pending[candidate.id] = candidate;
       }
-
-      state = state.copyWith(
-        totalCandidates: candidates.length,
-      );
-
-      await orchestrator.analyzeCandidates(
-        candidates: candidates,
-        context: _lastContext!,
-        shouldStop: _isStopRequested,
-        onProgress: (partialSuggestions, progress) {
-          for (final suggestion in partialSuggestions) {
-            _sessionSuggestionsById[suggestion.candidateId] = suggestion;
-          }
-          final partialResult = orchestrator.reviewCandidates(
-            candidates: candidates,
-            suggestions: _sessionSuggestionsById.values,
-            languageCode: _effectiveLanguageCode,
-          );
-          state = state.copyWith(
-            runResult: partialResult,
-            processedCandidates: _sessionSuggestionsById.length,
-            totalCandidates: candidates.length,
-            processedBatches: progress.processedBatches,
-            totalBatches: progress.totalBatches,
-          );
-        },
-      );
-
-      final processedCandidates = _sessionSuggestionsById.length;
-      final hasPending = processedCandidates < candidates.length;
-      final finalResult = orchestrator.reviewCandidates(
-        candidates: candidates,
-        suggestions: _sessionSuggestionsById.values,
-        languageCode: _effectiveLanguageCode,
-      );
-
-      _stopRequested = false;
-      state = state.copyWith(
-        isAnalyzing: false,
-        stopRequested: false,
-        canContinueAnalyze: hasPending,
-        runResult: finalResult,
-        processedCandidates: processedCandidates,
-        totalCandidates: candidates.length,
-        processedBatches: state.processedBatches == 0 && processedCandidates > 0
-            ? 1
-            : state.processedBatches,
-        totalBatches: state.totalBatches == 0 && processedCandidates > 0
-            ? 1
-            : state.totalBatches,
-      );
-
-      _clearSessionIfComplete();
+      state = state.copyWith(totalCandidates: reviews.length);
+      await _analyzePending(reviews);
     } catch (e) {
-      _stopRequested = false;
       final l10n = _localizations();
       state = state.copyWith(
         isAnalyzing: false,
@@ -285,131 +198,64 @@ class CleanerNotifier extends StateNotifier<CleanerState> {
 
   void requestStopAnalyze() {
     if (!state.isAnalyzing) return;
-    _stopRequested = true;
     state = state.copyWith(stopRequested: true);
   }
 
   Future<void> continueAnalyze() async {
     if (state.isAnalyzing || !state.canContinueAnalyze) return;
 
-    if (_resumeRequiresRescan) {
-      final options = _lastOptions;
-      _resumeRequiresRescan = false;
-      if (options != null) {
-        await analyze(options: options);
-      }
+    final options = _rescanOptions;
+    if (options != null) {
+      await analyze(options: options);
       return;
     }
 
-    final candidates = _sessionCandidates;
-    if (candidates == null || candidates.isEmpty || _lastContext == null) {
-      final options = _lastOptions;
-      if (options != null) {
-        await analyze(options: options);
-      }
-      return;
-    }
-
-    final orchestrator = _ref.read(cleanerOrchestratorProvider);
-    final analyzedIds = _sessionSuggestionsById.keys.toSet();
-    final remaining = candidates
-        .where((candidate) => !analyzedIds.contains(candidate.id))
-        .toList(growable: false);
-
-    if (remaining.isEmpty) {
-      final runResult = orchestrator.reviewCandidates(
-        candidates: candidates,
-        suggestions: _sessionSuggestionsById.values,
-        languageCode: _effectiveLanguageCode,
-      );
-      state = state.copyWith(
-        isAnalyzing: false,
-        stopRequested: false,
-        canContinueAnalyze: false,
-        runResult: runResult,
-        processedCandidates: _sessionSuggestionsById.length,
-        totalCandidates: candidates.length,
-      );
-      _clearSessionIfComplete();
-      return;
-    }
-
-    final baseBatches = state.processedBatches;
-    var lastProcessedBatches = 0;
-    var lastTotalBatches = 0;
-
-    _stopRequested = false;
+    final reviews = {
+      for (final item in state.runResult!.items) item.candidate.id: item,
+    };
     state = state.copyWith(
-      isAnalyzing: true,
-      canContinueAnalyze: false,
-      stopRequested: false,
-      error: null,
-      totalCandidates: candidates.length,
-    );
-
+        isAnalyzing: true, canContinueAnalyze: false, error: null);
     try {
-      await orchestrator.analyzeCandidates(
-        candidates: remaining,
-        context: _lastContext!,
-        shouldStop: _isStopRequested,
-        onProgress: (partialSuggestions, progress) {
-          for (final suggestion in partialSuggestions) {
-            _sessionSuggestionsById[suggestion.candidateId] = suggestion;
-          }
-          lastProcessedBatches = progress.processedBatches;
-          lastTotalBatches = progress.totalBatches;
-          final partialResult = orchestrator.reviewCandidates(
-            candidates: candidates,
-            suggestions: _sessionSuggestionsById.values,
-            languageCode: _effectiveLanguageCode,
-          );
-          state = state.copyWith(
-            runResult: partialResult,
-            processedCandidates: _sessionSuggestionsById.length,
-            totalCandidates: candidates.length,
-            processedBatches: baseBatches + progress.processedBatches,
-            totalBatches: math.max(
-              state.totalBatches,
-              baseBatches + progress.totalBatches,
-            ),
-          );
-        },
-      );
-
-      final processedCandidates = _sessionSuggestionsById.length;
-      final hasPending = processedCandidates < candidates.length;
-      final runResult = orchestrator.reviewCandidates(
-        candidates: candidates,
-        suggestions: _sessionSuggestionsById.values,
-        languageCode: _effectiveLanguageCode,
-      );
-
-      _stopRequested = false;
-      state = state.copyWith(
-        isAnalyzing: false,
-        stopRequested: false,
-        canContinueAnalyze: hasPending,
-        runResult: runResult,
-        processedCandidates: processedCandidates,
-        totalCandidates: candidates.length,
-        processedBatches: baseBatches + lastProcessedBatches,
-        totalBatches: math.max(
-          state.totalBatches,
-          baseBatches + lastTotalBatches,
-        ),
-      );
-
-      _clearSessionIfComplete();
+      await _analyzePending(reviews);
     } catch (e) {
-      _stopRequested = false;
-      final l10n = _localizations();
       state = state.copyWith(
         isAnalyzing: false,
         stopRequested: false,
         canContinueAnalyze: true,
-        error: l10n.cleanerErrorContinueFailed('$e'),
+        error: _localizations().cleanerErrorContinueFailed('$e'),
       );
     }
+  }
+
+  Future<void> _analyzePending(Map<String, CleanerReviewItem> reviews) async {
+    final policy = _ref.read(cleanerPolicyEngineProvider);
+    final orchestrator = _ref.read(cleanerOrchestratorProvider);
+    final completedBatches = state.processedBatches;
+    await _ref.read(cleanerAiAdvisorProvider).suggest(
+          candidates: _pending.values.toList(),
+          context: _context,
+          shouldStop: _isStopRequested,
+          onBatch: (suggestions, totalBatches) {
+            for (final suggestion in suggestions) {
+              final candidate = _pending.remove(suggestion.candidateId)!;
+              reviews[candidate.id] =
+                  policy.evaluate(candidate: candidate, suggestion: suggestion);
+            }
+            state = state.copyWith(
+              runResult: orchestrator.summarize(reviews.values.toList()),
+              processedCandidates: reviews.length - _pending.length,
+              processedBatches: state.processedBatches + 1,
+              totalBatches: completedBatches + totalBatches,
+            );
+          },
+        );
+    state = state.copyWith(
+      isAnalyzing: false,
+      stopRequested: false,
+      canContinueAnalyze: _pending.isNotEmpty,
+      runResult:
+          state.runResult ?? orchestrator.summarize(reviews.values.toList()),
+    );
   }
 
   CleanerAiContext _buildAiContext() {
@@ -422,14 +268,7 @@ class CleanerNotifier extends StateNotifier<CleanerState> {
     );
   }
 
-  void _clearSessionIfComplete() {
-    if (state.canContinueAnalyze) return;
-    _resumeRequiresRescan = false;
-    _sessionCandidates = null;
-    _sessionSuggestionsById.clear();
-  }
-
-  bool _isStopRequested() => _stopRequested;
+  bool _isStopRequested() => state.stopRequested;
 
   Future<void> deleteRecommended({
     bool includeReviewRequired = false,
@@ -497,16 +336,8 @@ class CleanerNotifier extends StateNotifier<CleanerState> {
     }
   }
 
-  String get _effectiveLanguageCode {
-    final contextLanguage = _lastContext?.language;
-    if (contextLanguage != null && contextLanguage.trim().isNotEmpty) {
-      return contextLanguage;
-    }
-    return _ref.read(settingsProvider).language;
-  }
-
   AppLocalizations _localizations() {
-    final lang = _effectiveLanguageCode.toLowerCase();
+    final lang = _context.language.toLowerCase();
     final locale = Locale(lang.startsWith('zh') ? 'zh' : 'en');
     return lookupAppLocalizations(locale);
   }
@@ -515,4 +346,3 @@ class CleanerNotifier extends StateNotifier<CleanerState> {
 final cleanerProvider = StateNotifierProvider<CleanerNotifier, CleanerState>(
   (ref) => CleanerNotifier(ref),
 );
-

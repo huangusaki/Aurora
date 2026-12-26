@@ -22,20 +22,11 @@ class CleanerPolicyEngine {
 
   const CleanerPolicyEngine({this.config = const CleanerPolicyConfig()});
 
-  List<CleanerReviewItem> evaluateAll({
-    required List<CleanerCandidate> candidates,
-    required List<CleanerAiSuggestion> suggestions,
-    String languageCode = 'en',
-  }) {
-    final byId = {
-      for (final suggestion in suggestions) suggestion.candidateId: suggestion,
-    };
-    return candidates.map((candidate) {
-      final suggestion =
-          byId[candidate.id] ?? _defaultSuggestion(candidate.id, languageCode);
-      return evaluate(candidate: candidate, suggestion: suggestion);
-    }).toList();
-  }
+  CleanerReviewItem pendingReview(
+          CleanerCandidate candidate, String languageCode) =>
+      evaluate(
+          candidate: candidate,
+          suggestion: _defaultSuggestion(candidate.id, languageCode));
 
   CleanerReviewItem evaluate({
     required CleanerCandidate candidate,

@@ -1,3 +1,5 @@
+import '../../chat/data/session_entity.dart';
+
 class BackupEntity {
   final int version;
   final DateTime createdAt;
@@ -65,6 +67,7 @@ class BackupEntity {
 
 class SessionBackup {
   final String sessionId;
+  final String? parentSessionId;
   final String title;
   final DateTime lastMessageTime;
   final String? snippet;
@@ -75,6 +78,7 @@ class SessionBackup {
 
   SessionBackup({
     required this.sessionId,
+    this.parentSessionId,
     required this.title,
     required this.lastMessageTime,
     this.snippet,
@@ -84,8 +88,33 @@ class SessionBackup {
     this.totalTokens = 0,
   });
 
+  factory SessionBackup.fromEntity(SessionEntity session,
+          {String? topicName}) =>
+      SessionBackup(
+        sessionId: session.sessionId,
+        parentSessionId: session.parentSessionId,
+        title: session.title,
+        lastMessageTime: session.lastMessageTime,
+        snippet: session.snippet,
+        topicId: session.topicId,
+        topicName: topicName,
+        presetId: session.presetId,
+        totalTokens: session.totalTokens,
+      );
+
+  SessionEntity toEntity({required int? localTopicId}) => SessionEntity()
+    ..sessionId = sessionId
+    ..parentSessionId = parentSessionId
+    ..title = title
+    ..lastMessageTime = lastMessageTime
+    ..snippet = snippet
+    ..topicId = localTopicId
+    ..presetId = presetId
+    ..totalTokens = totalTokens;
+
   Map<String, dynamic> toJson() => {
         'sessionId': sessionId,
+        'parentSessionId': parentSessionId,
         'title': title,
         'lastMessageTime': lastMessageTime.toIso8601String(),
         'snippet': snippet,
@@ -97,6 +126,7 @@ class SessionBackup {
 
   factory SessionBackup.fromJson(Map<String, dynamic> json) => SessionBackup(
         sessionId: json['sessionId'] as String,
+        parentSessionId: json['parentSessionId'] as String?,
         title: json['title'] as String,
         lastMessageTime: DateTime.parse(json['lastMessageTime'] as String),
         snippet: json['snippet'] as String?,

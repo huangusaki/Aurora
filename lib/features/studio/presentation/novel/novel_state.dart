@@ -393,9 +393,8 @@ class NovelProject {
       worldContext: worldContext ?? this.worldContext,
       chapters: chapters ?? this.chapters,
       createdAt: createdAt ?? this.createdAt,
-      styleSample: styleSample == _sentinel
-          ? this.styleSample
-          : styleSample as String?,
+      styleSample:
+          styleSample == _sentinel ? this.styleSample : styleSample as String?,
       analyzedStyle: analyzedStyle == _sentinel
           ? this.analyzedStyle
           : analyzedStyle as String?,
@@ -445,7 +444,10 @@ class NovelProject {
       );
 }
 
+enum NovelFileStatus { loading, ready, loadFailed, saveFailed }
+
 class NovelWritingState {
+  final NovelFileStatus fileStatus;
   final List<NovelProject> projects;
   final String? selectedProjectId;
   final String? selectedChapterId;
@@ -473,6 +475,7 @@ class NovelWritingState {
   final String? activePromptPresetId;
 
   const NovelWritingState({
+    this.fileStatus = NovelFileStatus.ready,
     this.projects = const [],
     this.selectedProjectId,
     this.selectedChapterId,
@@ -510,6 +513,7 @@ class NovelWritingState {
       allTasks.where((t) => t.chapterId == chapterId).toList();
 
   NovelWritingState copyWith({
+    NovelFileStatus? fileStatus,
     List<NovelProject>? projects,
     Object? selectedProjectId = _sentinel,
     Object? selectedChapterId = _sentinel,
@@ -533,6 +537,7 @@ class NovelWritingState {
     Object? activePromptPresetId = _sentinel,
   }) {
     return NovelWritingState(
+      fileStatus: fileStatus ?? this.fileStatus,
       projects: projects ?? this.projects,
       selectedProjectId: selectedProjectId == _sentinel
           ? this.selectedProjectId

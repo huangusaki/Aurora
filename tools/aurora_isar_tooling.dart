@@ -4,36 +4,40 @@ import 'dart:io';
 import 'package:isar_community/isar.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:aurora/features/assistant/data/assistant_entity.dart';
-import 'package:aurora/features/assistant/data/assistant_memory_item_entity.dart';
-import 'package:aurora/features/assistant/data/assistant_memory_job_entity.dart';
-import 'package:aurora/features/assistant/data/assistant_memory_state_entity.dart';
-import 'package:aurora/features/chat/data/message_entity.dart';
-import 'package:aurora/features/chat/data/session_entity.dart';
-import 'package:aurora/features/chat/data/topic_entity.dart';
-import 'package:aurora/features/knowledge/data/knowledge_entities.dart';
-import 'package:aurora/features/settings/data/chat_preset_entity.dart';
-import 'package:aurora/features/settings/data/daily_usage_stats_entity.dart';
-import 'package:aurora/features/settings/data/provider_config_entity.dart';
-import 'package:aurora/features/settings/data/usage_stats_entity.dart';
-
-final List<CollectionSchema<dynamic>> auroraIsarSchemas = [
-  ProviderConfigEntitySchema,
-  AppSettingsEntitySchema,
-  MessageEntitySchema,
-  SessionEntitySchema,
-  UsageStatsEntitySchema,
-  DailyUsageStatsEntitySchema,
-  TopicEntitySchema,
-  ChatPresetEntitySchema,
-  AssistantEntitySchema,
-  AssistantMemoryItemEntitySchema,
-  AssistantMemoryStateEntitySchema,
-  AssistantMemoryJobEntitySchema,
-  KnowledgeBaseEntitySchema,
-  KnowledgeDocumentEntitySchema,
-  KnowledgeChunkEntitySchema,
-];
+bool looksLikeLooseBase64Chunk(String s) {
+  // Heuristic: a very long string containing only base64/base64url chars is
+  // almost certainly an accidental streamed image chunk.
+  if (s.length < 512) return false;
+  // Quick rejection for common path/url markers.
+  if (s.contains('://') ||
+      s.contains('\\') ||
+      s.contains(':') ||
+      s.contains('.') ||
+      s.contains('%')) {
+    return false;
+  }
+  final maxCheck = s.length < 4096 ? s.length : 4096;
+  for (var i = 0; i < maxCheck; i++) {
+    final c = s.codeUnitAt(i);
+    final isUpper = c >= 0x41 && c <= 0x5A;
+    final isLower = c >= 0x61 && c <= 0x7A;
+    final isDigit = c >= 0x30 && c <= 0x39;
+    final isAllowed = isUpper ||
+        isLower ||
+        isDigit ||
+        c == 0x2B || // +
+        c == 0x2F || // /
+        c == 0x3D || // =
+        c == 0x2D || // -
+        c == 0x5F || // _
+        c == 0x20 || // space
+        c == 0x09 || // tab
+        c == 0x0A || // lf
+        c == 0x0D; // cr
+    if (!isAllowed) return false;
+  }
+  return true;
+}
 
 String formatBytes(int bytes) {
   const kb = 1024;

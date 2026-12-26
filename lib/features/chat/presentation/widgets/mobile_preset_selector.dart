@@ -24,7 +24,6 @@ class MobilePresetSelector extends ConsumerWidget {
     final settings = ref.read(settingsProvider);
     final presets = settings.presets;
     final l10n = AppLocalizations.of(context)!;
-    ref.read(chatStateUpdateTriggerProvider);
     final chatState = ref
         .read(chatSessionManagerProvider)
         .getOrCreate(sessionId)
@@ -119,5 +118,3 @@ class MobilePresetSelector extends ConsumerWidget {
     );
   }
 }
-
-

@@ -226,7 +226,8 @@ class AppLogger {
       level: AppLogLevel.info,
       channel: 'LLM',
       category: 'REQUEST',
-      message: url,
+      // A route can put its API key in a custom query parameter.
+      message: url.split('?').first,
       data: payload,
       colorOverride: _yellow,
     );

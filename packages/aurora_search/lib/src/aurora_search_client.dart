@@ -34,7 +34,6 @@ class AuroraSearch {
   final ResultCache? _cache;
   final RateLimiter _rateLimiter;
   InstantAnswerService? _instantAnswerService;
-  int? threads;
   InstantAnswerService get instantAnswerService {
     _instantAnswerService ??= InstantAnswerService(
       proxy: _proxy,

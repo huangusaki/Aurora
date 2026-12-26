@@ -1,7 +1,9 @@
 import 'dart:io';
 import 'dart:convert';
+import 'package:collection/collection.dart' show DeepCollectionEquality;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:uuid/uuid.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:aurora/shared/riverpod_legacy.dart';
@@ -15,44 +17,9 @@ import '../domain/chat_preset.dart';
 import '../domain/provider_route_config.dart';
 import '../data/chat_preset_entity.dart';
 
-const List<String> _legacyTransportRoutingKeys = <String>[
-  '_aurora_transport_mode',
-  '_aurora_transport',
-  '_aurora_transport_base_url',
-  '_aurora_transport_api_key',
-];
 const int minLlmRequestTimeoutSeconds = 30;
 const int maxLlmRequestTimeoutSeconds = 1800;
 const int defaultLlmRequestTimeoutSeconds = 300;
-
-bool _deepEquals(Object? left, Object? right) {
-  if (identical(left, right)) {
-    return true;
-  }
-  if (left is Map && right is Map) {
-    if (left.length != right.length) {
-      return false;
-    }
-    for (final key in left.keys) {
-      if (!right.containsKey(key) || !_deepEquals(left[key], right[key])) {
-        return false;
-      }
-    }
-    return true;
-  }
-  if (left is List && right is List) {
-    if (left.length != right.length) {
-      return false;
-    }
-    for (int index = 0; index < left.length; index += 1) {
-      if (!_deepEquals(left[index], right[index])) {
-        return false;
-      }
-    }
-    return true;
-  }
-  return left == right;
-}
 
 class _ProviderEntityLoadResult {
   final ProviderConfig config;
@@ -92,8 +59,7 @@ class ProviderConfig {
 
   String get apiKey {
     if (apiKeys.isEmpty) return '';
-    final safeIndex = currentKeyIndex.clamp(0, apiKeys.length - 1);
-    return apiKeys[safeIndex];
+    return apiKeys[safeCurrentKeyIndex];
   }
 
   int get safeCurrentKeyIndex {
@@ -122,12 +88,8 @@ class ProviderConfig {
     String? selectedChatModel,
     bool isEnabled = true,
   }) {
-    final normalizedModelSettings = _sanitizeModelSettings(modelSettings);
-    final effectiveProtocol = providerProtocol ??
-        _inferProviderProtocol(
-          baseUrl: baseUrl,
-          modelSettings: modelSettings,
-        );
+    final effectiveProtocol =
+        providerProtocol ?? _inferProviderProtocolFromBaseUrl(baseUrl);
     final effectiveCapabilityConfig = capabilityConfig.routes.isNotEmpty
         ? capabilityConfig
         : _buildCapabilityConfig(
@@ -146,7 +108,7 @@ class ProviderConfig {
       providerProtocol: effectiveProtocol,
       isCustom: isCustom,
       customParameters: customParameters,
-      modelSettings: normalizedModelSettings,
+      modelSettings: modelSettings,
       globalSettings: globalSettings,
       capabilityConfig: effectiveCapabilityConfig,
       modelCapabilityOverrides: modelCapabilityOverrides,
@@ -209,7 +171,12 @@ class ProviderConfig {
       customParameters: customParameters ?? this.customParameters,
       modelSettings: modelSettings ?? this.modelSettings,
       globalSettings: globalSettings ?? this.globalSettings,
-      capabilityConfig: capabilityConfig ?? const ProviderCapabilityConfig(),
+      capabilityConfig: capabilityConfig ??
+          ((baseUrl != null && baseUrl != this.baseUrl) ||
+                  (providerProtocol != null &&
+                      providerProtocol != this.providerProtocol)
+              ? const ProviderCapabilityConfig()
+              : this.capabilityConfig),
       modelCapabilityOverrides:
           modelCapabilityOverrides ?? this.modelCapabilityOverrides,
       globalExcludeModels: globalExcludeModels ?? this.globalExcludeModels,
@@ -251,6 +218,9 @@ class ProviderConfig {
     return providers;
   }
 
+  static List<ProviderConfigEntity> defaultEntities() =>
+      defaultProviders().map(_buildProviderEntity).toList();
+
   static List<ProviderConfig> defaultProviders() {
     return [
       ProviderConfig(
@@ -276,7 +246,6 @@ class ProviderConfig {
       ProviderConfigEntity entity) {
     final customParams = _decodeJsonMap(entity.customParametersJson);
     final rawModelSettings = _decodeModelSettings(entity.modelSettingsJson);
-    final sanitizedModelSettings = _sanitizeModelSettings(rawModelSettings);
     final globalSettings = _decodeJsonMap(entity.globalSettingsJson);
     final persistedCapabilityConfig =
         _decodeCapabilityConfig(entity.capabilityRoutesJson);
@@ -294,11 +263,8 @@ class ProviderConfig {
         entity.selectedChatModel ?? entity.lastSelectedModel;
     final storedProtocolRaw = entity.providerProtocol?.trim().toLowerCase();
     final storedProtocol = ProviderProtocol.fromRaw(entity.providerProtocol);
-    final effectiveProtocol = storedProtocol ??
-        _inferProviderProtocol(
-          baseUrl: entity.baseUrl,
-          modelSettings: rawModelSettings,
-        );
+    final effectiveProtocol =
+        storedProtocol ?? _inferProviderProtocolFromBaseUrl(entity.baseUrl);
     final config = ProviderConfig(
       id: entity.providerId,
       name: entity.name,
@@ -310,7 +276,7 @@ class ProviderConfig {
       providerProtocol: effectiveProtocol,
       isCustom: entity.isCustom,
       customParameters: customParams,
-      modelSettings: sanitizedModelSettings,
+      modelSettings: rawModelSettings,
       globalSettings: globalSettings,
       capabilityConfig: persistedCapabilityConfig,
       modelCapabilityOverrides: persistedModelCapabilityOverrides,
@@ -328,7 +294,6 @@ class ProviderConfig {
           entity.modelCapabilityOverridesJson,
           _encodeModelCapabilityOverridesJson(config),
         ) ||
-        jsonEncode(rawModelSettings) != jsonEncode(sanitizedModelSettings) ||
         // ignore: deprecated_member_use_from_same_package
         (entity.apiKey.isNotEmpty && entity.apiKeys.isEmpty) ||
         entity.selectedChatModel != selectedChatModel;
@@ -392,41 +357,6 @@ class ProviderConfig {
       return modelSettings;
     } catch (_) {}
     return {};
-  }
-
-  static Map<String, Map<String, dynamic>> _sanitizeModelSettings(
-    Map<String, Map<String, dynamic>> source,
-  ) {
-    final result = <String, Map<String, dynamic>>{};
-    source.forEach((modelName, settings) {
-      final sanitized = Map<String, dynamic>.from(settings)
-        ..removeWhere(
-          (key, _) => _legacyTransportRoutingKeys.contains(key),
-        );
-      if (sanitized.isNotEmpty) {
-        result[modelName] = sanitized;
-      }
-    });
-    return result;
-  }
-
-  static ProviderProtocol _inferProviderProtocol({
-    required String baseUrl,
-    required Map<String, Map<String, dynamic>> modelSettings,
-  }) {
-    final protocolFromBaseUrl = _inferProviderProtocolFromBaseUrl(baseUrl);
-    if (protocolFromBaseUrl != ProviderProtocol.openaiCompatible) {
-      return protocolFromBaseUrl;
-    }
-
-    final hasLegacyGeminiTransport = modelSettings.values.any((settings) {
-      final rawTransport =
-          settings['_aurora_transport_mode'] ?? settings['_aurora_transport'];
-      return rawTransport?.toString().trim().toLowerCase() == 'gemini_native';
-    });
-    return hasLegacyGeminiTransport
-        ? ProviderProtocol.gemini
-        : ProviderProtocol.openaiCompatible;
   }
 
   static ProviderProtocol _inferProviderProtocolFromBaseUrl(String baseUrl) {
@@ -958,9 +888,9 @@ bool _providerConfigEquals(ProviderConfig left, ProviderConfig right) {
       left.baseUrl == right.baseUrl &&
       left.providerProtocol == right.providerProtocol &&
       left.isCustom == right.isCustom &&
-      _deepEquals(left.customParameters, right.customParameters) &&
-      _deepEquals(left.modelSettings, right.modelSettings) &&
-      _deepEquals(left.globalSettings, right.globalSettings) &&
+      const DeepCollectionEquality().equals(left.customParameters, right.customParameters) &&
+      const DeepCollectionEquality().equals(left.modelSettings, right.modelSettings) &&
+      const DeepCollectionEquality().equals(left.globalSettings, right.globalSettings) &&
       _encodeCapabilityRoutesJson(left) == _encodeCapabilityRoutesJson(right) &&
       _encodeModelCapabilityOverridesJson(left) ==
           _encodeModelCapabilityOverridesJson(right) &&
@@ -1101,6 +1031,8 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
     }());
   }
 
+  final _unsavedProviderIds = <String>{};
+
   SettingsStorage get storage => _storage;
   SettingsNotifier({
     required SettingsStorage storage,
@@ -1226,16 +1158,12 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
   }
 
   Future<void> refreshSettings() async {
-    final providerEntities = await _storage.loadProviders();
+    final providerEntities = await _storage.loadProviders(defaults: ProviderConfig.defaultEntities);
     final appSettings = await _storage.loadAppSettings();
     final knownKnowledgeBaseIds = await _storage.loadKnowledgeBaseIds();
 
-    final loadedProviders = providerEntities.isEmpty
-        ? const <_ProviderEntityLoadResult>[]
-        : providerEntities.map(ProviderConfig._loadFromEntity).toList();
-    final newProviders = loadedProviders.isEmpty
-        ? ProviderConfig.defaultProviders()
-        : loadedProviders.map((entry) => entry.config).toList();
+    final loadedProviders = providerEntities.map(ProviderConfig._loadFromEntity).toList();
+    final newProviders = loadedProviders.map((entry) => entry.config).toList();
 
     final rawActiveProviderId = appSettings?.activeProviderId ?? '';
     final normalizedActiveProviderId = _normalizeProviderId(
@@ -1358,7 +1286,7 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
           'Normalized invalid custom background settings during refresh.');
     }
     if (appSettings != null &&
-        !_sameStringList(
+        !listEquals(
           rawActiveKnowledgeBaseIds,
           normalizedActiveKnowledgeBaseIds,
         )) {
@@ -1385,16 +1313,6 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
     await loadPresets();
   }
 
-  bool _sameStringList(List<String> left, List<String> right) {
-    if (left.length != right.length) return false;
-    for (var i = 0; i < left.length; i++) {
-      if (left[i] != right[i]) {
-        return false;
-      }
-    }
-    return true;
-  }
-
   void viewProvider(String id) {
     if (state.viewingProviderId != id) {
       state = state.copyWith(viewingProviderId: id, error: null);
@@ -1406,13 +1324,6 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
       var provider = state.providers.firstWhere((p) => p.id == id);
       if (provider.selectedModel == null && provider.models.isNotEmpty) {
         final defaultModel = provider.models.first;
-        final newProviders = state.providers.map((p) {
-          if (p.id == id) {
-            return p.copyWith(selectedChatModel: defaultModel);
-          }
-          return p;
-        }).toList();
-        state = state.copyWith(providers: newProviders);
         await updateProvider(id: id, selectedChatModel: defaultModel);
         provider = state.providers.firstWhere((p) => p.id == id);
       }
@@ -1449,7 +1360,7 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
     final providerIndex =
         state.providers.indexWhere((provider) => provider.id == id);
     if (providerIndex == -1) {
-      return;
+      throw StateError('Unknown provider: $id');
     }
 
     final currentProvider = state.providers[providerIndex];
@@ -1471,14 +1382,18 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
       selectedChatModel: selectedChatModel,
       isEnabled: isEnabled,
     );
-    if (_providerConfigEquals(currentProvider, updatedProvider)) {
-      return;
-    }
+    final changed = !_providerConfigEquals(currentProvider, updatedProvider);
+    if (!changed && !_unsavedProviderIds.contains(id)) return;
 
-    final newProviders = List<ProviderConfig>.from(state.providers);
-    newProviders[providerIndex] = updatedProvider;
-    state = state.copyWith(providers: newProviders);
-    await _storage.saveProvider(_buildProviderEntity(updatedProvider));
+    final toSave = changed ? updatedProvider : currentProvider;
+    _unsavedProviderIds.add(id);
+    if (changed) {
+      final newProviders = List<ProviderConfig>.from(state.providers);
+      newProviders[providerIndex] = toSave;
+      state = state.copyWith(providers: newProviders);
+    }
+    await _storage.saveProvider(_buildProviderEntity(toSave));
+    if (state.providers.contains(toSave)) _unsavedProviderIds.remove(id);
   }
 
   Future<void> commitProviderBaseUrl({
@@ -1572,7 +1487,7 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
   }
 
   Future<void> addProvider() async {
-    final newId = 'custom_${DateTime.now().millisecondsSinceEpoch}';
+    final newId = 'custom_${const Uuid().v4()}';
 
     final newProvider = ProviderConfig(
       id: newId,
@@ -1580,11 +1495,11 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
       isCustom: true,
       models: [],
     );
+    await _storage.saveProvider(_buildProviderEntity(newProvider));
     state = state.copyWith(
       providers: [...state.providers, newProvider],
       viewingProviderId: newId,
     );
-    await updateProvider(id: newId, name: 'New Provider');
   }
 
   Future<void> toggleProviderEnabled(String id) async {
@@ -1720,12 +1635,8 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
   }
 
   Map<String, dynamic> getModelSettings(String providerId, String modelName) {
-    try {
-      final provider = state.providers.firstWhere((p) => p.id == providerId);
-      return provider.modelSettings[modelName] ?? {};
-    } catch (_) {
-      return {};
-    }
+    final provider = state.providers.where((p) => p.id == providerId).firstOrNull;
+    return provider?.modelSettings[modelName] ?? {};
   }
 
   Future<void> updateModelSettings({

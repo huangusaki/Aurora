@@ -18,6 +18,7 @@ import 'package:aurora/features/knowledge/presentation/knowledge_provider.dart';
 import 'package:aurora/features/skills/presentation/skill_provider.dart';
 import 'package:aurora/features/mcp/domain/mcp_server_config.dart';
 import 'package:aurora/features/mcp/presentation/mcp_bindings_provider.dart';
+import 'package:aurora/features/mcp/presentation/mcp_settings_actions.dart';
 import 'package:aurora/features/mcp/presentation/mcp_server_provider.dart';
 import 'package:aurora/features/chat/presentation/chat_provider.dart';
 import 'package:aurora/features/chat/presentation/desktop/desktop_tabs.dart';
@@ -429,14 +430,14 @@ class _AssistantContentState extends ConsumerState<AssistantContent> {
                         settingsState.memoryContextWindowSize.toString(),
                       ),
                       const SizedBox(height: 12),
-                          fluent.HyperlinkButton(
-                          onPressed: () {
-                            ref.read(desktopActiveTabProvider.notifier).state =
-                                kDesktopTabSettings;
-                            ref.read(settingsPageIndexProvider.notifier).state =
-                                1;
-                          },
-                          child: Row(
+                      fluent.HyperlinkButton(
+                        onPressed: () {
+                          ref.read(desktopActiveTabProvider.notifier).state =
+                              kDesktopTabSettings;
+                          ref.read(settingsPageIndexProvider.notifier).state =
+                              1;
+                        },
+                        child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(l10n.goToSettings),
@@ -540,33 +541,15 @@ class _AssistantContentState extends ConsumerState<AssistantContent> {
         ? enabledIds
         : override.where((id) => enabledIds.contains(id)).toSet();
 
-    Future<void> setFollowGlobal(bool follow) async {
-      if (follow) {
-        await ref.read(mcpBindingsProvider.notifier).clearAssistantOverride(
-              assistant.id,
-            );
-        return;
-      }
-      final next = enabledIds.toList()..sort();
-      await ref.read(mcpBindingsProvider.notifier).setAssistantOverride(
-            assistant.id,
-            next,
-          );
-    }
-
-    Future<void> toggleServer(String serverId, bool enabled) async {
-      final current = Set<String>.from(selectedIds);
-      if (enabled) {
-        current.add(serverId);
-      } else {
-        current.remove(serverId);
-      }
-      final next = current.toList()..sort();
-      await ref.read(mcpBindingsProvider.notifier).setAssistantOverride(
-            assistant.id,
-            next,
-          );
-    }
+    final bindings = ref.read(mcpBindingsProvider.notifier);
+    Future<void> setFollowGlobal(bool follow) => reportMcpEdit(
+        context,
+        bindings.setFollowing(
+            McpBindingScope.assistant, assistant.id, follow, enabledIds));
+    Future<void> toggleServer(String serverId, bool enabled) => reportMcpEdit(
+        context,
+        bindings.toggleServer(McpBindingScope.assistant, assistant.id, serverId,
+            enabled, enabledIds));
 
     return fluent.Expander(
       header: Text(l10n.mcpServersTitle),
@@ -578,6 +561,7 @@ class _AssistantContentState extends ConsumerState<AssistantContent> {
           : Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (bindingsState.error != null) Text(l10n.mcpLoadFailed),
                 Row(
                   children: [
                     Expanded(
@@ -802,4 +786,3 @@ class _AssistantContentState extends ConsumerState<AssistantContent> {
     );
   }
 }
-

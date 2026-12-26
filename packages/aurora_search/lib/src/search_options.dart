@@ -93,19 +93,12 @@ class CacheConfig {
     this.enabled = false,
     this.ttl = const Duration(minutes: 15),
     this.maxEntries = 100,
-    this.cacheDirectory,
   });
   final bool enabled;
   final Duration ttl;
   final int maxEntries;
-  final String? cacheDirectory;
   static const disabled = CacheConfig();
   static const memory = CacheConfig(enabled: true);
-  static CacheConfig persistent(String directory) => CacheConfig(
-        enabled: true,
-        ttl: const Duration(hours: 1),
-        cacheDirectory: directory,
-      );
 }
 
 class ResultCache {

@@ -7,6 +7,8 @@ import 'package:path/path.dart' as p;
 import 'package:aurora/features/chat/data/message_entity.dart';
 import 'package:aurora/shared/utils/base64_utils.dart';
 
+import 'package:aurora/features/settings/data/aurora_isar_schemas.dart';
+
 import 'aurora_isar_tooling.dart';
 
 class _Options {
@@ -248,41 +250,6 @@ bool _isLikelyImageDataUrl(String dataUrl) {
   return _startsWithImageMagic(prefixBytes);
 }
 
-bool _looksLikeLooseBase64Chunk(String s) {
-  // Heuristic: a very long string containing only base64/base64url chars is
-  // almost certainly an accidental streamed image chunk.
-  if (s.length < 512) return false;
-  // Quick rejection for common path/url markers.
-  if (s.contains('://') ||
-      s.contains('\\') ||
-      s.contains(':') ||
-      s.contains('.') ||
-      s.contains('%')) {
-    return false;
-  }
-  final maxCheck = s.length < 4096 ? s.length : 4096;
-  for (var i = 0; i < maxCheck; i++) {
-    final c = s.codeUnitAt(i);
-    final isUpper = c >= 0x41 && c <= 0x5A;
-    final isLower = c >= 0x61 && c <= 0x7A;
-    final isDigit = c >= 0x30 && c <= 0x39;
-    final isAllowed = isUpper ||
-        isLower ||
-        isDigit ||
-        c == 0x2B || // +
-        c == 0x2F || // /
-        c == 0x3D || // =
-        c == 0x2D || // -
-        c == 0x5F || // _
-        c == 0x20 || // space
-        c == 0x09 || // tab
-        c == 0x0A || // lf
-        c == 0x0D; // cr
-    if (!isAllowed) return false;
-  }
-  return true;
-}
-
 bool _isSuspiciousMetaFieldValue(
   String? value, {
   required int maxLen,
@@ -292,7 +259,7 @@ bool _isSuspiciousMetaFieldValue(
   if (trimmed.isEmpty) return false;
   if (trimmed.length > maxLen) return true;
   if (trimmed.contains('data:image/')) return true;
-  return _looksLikeLooseBase64Chunk(trimmed);
+  return looksLikeLooseBase64Chunk(trimmed);
 }
 
 int _clearSuspiciousMetaFields(MessageEntity message) {
@@ -350,7 +317,7 @@ List<String> _cleanImages(
       continue;
     }
 
-    if (!trimmed.startsWith('data:') && _looksLikeLooseBase64Chunk(trimmed)) {
+    if (!trimmed.startsWith('data:') && looksLikeLooseBase64Chunk(trimmed)) {
       if (opts.mergeLooseBase64Chunks &&
           output.isNotEmpty &&
           output.last.startsWith('data:image/') &&
@@ -591,7 +558,7 @@ Future<bool> _putMessageWithFallback({
     message.toolCallsJson = null;
     stats.fallbackClearToolCalls++;
   }
-  if (_looksLikeLooseBase64Chunk(message.content) ||
+  if (looksLikeLooseBase64Chunk(message.content) ||
       message.content.length > 4 * 1024 * 1024) {
     message.content = '';
     stats.fallbackClearContent++;
@@ -798,18 +765,18 @@ Future<void> main(List<String> args) async {
           changed = true;
         }
         final reasoning = m.reasoningContent;
-        if (reasoning != null && _looksLikeLooseBase64Chunk(reasoning)) {
+        if (reasoning != null && looksLikeLooseBase64Chunk(reasoning)) {
           m.reasoningContent = null;
           base64PurgeStats.reasoningCleared++;
           changed = true;
         }
         final tools = m.toolCallsJson;
-        if (tools != null && _looksLikeLooseBase64Chunk(tools)) {
+        if (tools != null && looksLikeLooseBase64Chunk(tools)) {
           m.toolCallsJson = null;
           base64PurgeStats.toolCallsCleared++;
           changed = true;
         }
-        if (_looksLikeLooseBase64Chunk(m.content)) {
+        if (looksLikeLooseBase64Chunk(m.content)) {
           m.content = '';
           base64PurgeStats.contentCleared++;
           changed = true;

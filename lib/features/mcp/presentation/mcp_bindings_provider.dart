@@ -3,6 +3,7 @@ import 'package:aurora/shared/utils/platform_utils.dart';
 
 import '../data/mcp_bindings_storage.dart';
 import '../domain/mcp_server_config.dart';
+import 'mcp_config_queue.dart';
 
 class McpBindingsState {
   final Map<String, List<String>> assistantOverrides;
@@ -32,19 +33,19 @@ class McpBindingsState {
   }
 }
 
+enum McpBindingScope { assistant, session }
+
 class McpBindingsNotifier extends StateNotifier<McpBindingsState> {
   final McpBindingsStorage _storage = McpBindingsStorage();
-  bool _hasLoaded = false;
+  late final _queue = McpConfigQueue(_read);
 
-  McpBindingsNotifier() : super(const McpBindingsState());
+  McpBindingsNotifier() : super(const McpBindingsState(isLoading: true));
 
-  Future<void> load() async {
-    if (_hasLoaded) return;
-    _hasLoaded = true;
-    await refresh();
-  }
+  // Read failures are displayed in state. An edit still receives the error.
+  Future<void> load() => _queue.run().catchError((Object _) {});
+  Future<void> refresh() => _queue.run(refresh: true).catchError((Object _) {});
 
-  Future<void> refresh() async {
+  Future<void> _read() async {
     state = state.copyWith(isLoading: true, error: null);
     try {
       final data = await _storage.load();
@@ -56,6 +57,7 @@ class McpBindingsNotifier extends StateNotifier<McpBindingsState> {
       );
     } catch (e) {
       state = state.copyWith(isLoading: false, error: e.toString());
+      rethrow;
     }
   }
 
@@ -67,64 +69,66 @@ class McpBindingsNotifier extends StateNotifier<McpBindingsState> {
     return state.sessionOverrides[sessionId];
   }
 
-  Future<void> setAssistantOverride(String assistantId, List<String> serverIds) async {
-    final next = Map<String, List<String>>.from(state.assistantOverrides);
-    next[assistantId] = List<String>.from(serverIds);
-    state = state.copyWith(assistantOverrides: next, error: null);
-    await _storage.save(McpBindingsData(
-      assistant: next,
-      session: state.sessionOverrides,
-    ));
-  }
+  Future<void> setFollowing(McpBindingScope scope, String id, bool follow,
+          Iterable<String> defaults) =>
+      _updateOverride(
+          scope, id, (_) => follow ? null : (defaults.toList()..sort()));
 
-  Future<void> clearAssistantOverride(String assistantId) async {
-    final next = Map<String, List<String>>.from(state.assistantOverrides);
-    next.remove(assistantId);
-    state = state.copyWith(assistantOverrides: next, error: null);
-    await _storage.save(McpBindingsData(
-      assistant: next,
-      session: state.sessionOverrides,
-    ));
-  }
+  Future<void> toggleServer(McpBindingScope scope, String id, String serverId,
+          bool enabled, Set<String> availableIds) =>
+      _updateOverride(scope, id, (current) {
+        if (current == null) return null;
+        final next = current.where(availableIds.contains).toSet();
+        if (enabled) {
+          next.add(serverId);
+        } else {
+          next.remove(serverId);
+        }
+        return next.toList()..sort();
+      });
 
-  Future<void> setSessionOverride(String sessionId, List<String> serverIds) async {
-    final next = Map<String, List<String>>.from(state.sessionOverrides);
-    next[sessionId] = List<String>.from(serverIds);
-    state = state.copyWith(sessionOverrides: next, error: null);
-    await _storage.save(McpBindingsData(
-      assistant: state.assistantOverrides,
-      session: next,
-    ));
-  }
-
-  Future<void> clearSessionOverride(String sessionId) async {
-    final next = Map<String, List<String>>.from(state.sessionOverrides);
-    next.remove(sessionId);
-    state = state.copyWith(sessionOverrides: next, error: null);
-    await _storage.save(McpBindingsData(
-      assistant: state.assistantOverrides,
-      session: next,
-    ));
-  }
+  Future<void> _updateOverride(
+    McpBindingScope scope,
+    String id,
+    List<String>? Function(List<String>? current) edit,
+  ) =>
+      _queue.run(edit: () async {
+        final forSession = scope == McpBindingScope.session;
+        final overrides = Map.of(
+            forSession ? state.sessionOverrides : state.assistantOverrides);
+        final next = edit(overrides[id]);
+        if (next == null) {
+          overrides.remove(id);
+        } else {
+          overrides[id] = next;
+        }
+        await _save(state.copyWith(
+          sessionOverrides: forSession ? overrides : null,
+          assistantOverrides: forSession ? null : overrides,
+        ));
+      });
 
   Future<void> migrateSessionOverride({
     required String fromSessionId,
     required String toSessionId,
-  }) async {
-    final from = state.sessionOverrides[fromSessionId];
-    if (from == null) return;
+  }) =>
+      _queue.run(edit: () async {
+        final from = state.sessionOverrides[fromSessionId];
+        if (from == null || fromSessionId == toSessionId) return;
+        final next = Map.of(state.sessionOverrides)..remove(fromSessionId);
+        next.putIfAbsent(toSessionId, () => from);
+        await _save(state.copyWith(sessionOverrides: next));
+      }).catchError((Object error) {
+        // Ordinary chat can continue with MCP disabled until its scope is known.
+        state = state.copyWith(error: error.toString());
+      });
 
-    final next = Map<String, List<String>>.from(state.sessionOverrides);
-    if (!next.containsKey(toSessionId)) {
-      next[toSessionId] = List<String>.from(from);
-    }
-    next.remove(fromSessionId);
-
-    state = state.copyWith(sessionOverrides: next, error: null);
+  Future<void> _save(McpBindingsState next) async {
     await _storage.save(McpBindingsData(
-      assistant: state.assistantOverrides,
-      session: next,
+      assistant: next.assistantOverrides,
+      session: next.sessionOverrides,
     ));
+    state = next;
   }
 
   List<McpServerConfig> resolveEffectiveServers({
@@ -132,7 +136,9 @@ class McpBindingsNotifier extends StateNotifier<McpBindingsState> {
     required String sessionId,
     String? assistantId,
   }) {
-    final enabled = configuredServers.where((s) => s.enabled).toList(growable: false);
+    if (state.isLoading || state.error != null) return const [];
+    final enabled =
+        configuredServers.where((s) => s.enabled).toList(growable: false);
 
     final sessionIds = state.sessionOverrides[sessionId];
     List<String>? selectedIds;
@@ -161,5 +167,3 @@ final mcpBindingsProvider =
     StateNotifierProvider<McpBindingsNotifier, McpBindingsState>((ref) {
   return McpBindingsNotifier();
 });
-
-

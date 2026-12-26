@@ -34,6 +34,16 @@ Uint8List decodeBase64Lenient(String raw) {
   return base64Decode(normalized);
 }
 
+Uint8List? tryDecodeBase64Prefix(String payload, {required int maxChars}) {
+  final sample =
+      payload.length <= maxChars ? payload : payload.substring(0, maxChars);
+  try {
+    return decodeBase64Lenient(sample);
+  } on FormatException {
+    return null;
+  }
+}
+
 Uint8List decodeDataUrlBytesLenient(String dataUrl) {
   if (!dataUrl.startsWith('data:')) {
     return decodeBase64Lenient(dataUrl);

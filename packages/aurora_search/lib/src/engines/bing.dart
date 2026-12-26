@@ -1,5 +1,7 @@
 library;
 
+import 'dart:convert';
+
 import '../base_search_engine.dart';
 import '../search_result.dart';
 
@@ -11,8 +13,6 @@ class BingEngine extends BaseSearchEngine<TextSearchResult> {
   String get category => 'text';
   @override
   String get provider => 'bing';
-  @override
-  double get priority => 1.0;
   @override
   String get searchUrl => 'https://www.bing.com/search';
   @override
@@ -41,7 +41,7 @@ class BingEngine extends BaseSearchEngine<TextSearchResult> {
     Map<String, dynamic>? extra,
   }) {
     final parts = region.toLowerCase().split('-');
-    final lang = parts.isNotEmpty ? parts[0] : 'en';
+    final lang = parts.first;
     final country = parts.length > 1 ? parts[1].toUpperCase() : 'US';
     final payload = <String, String>{
       'q': query,
@@ -83,7 +83,7 @@ class BingEngine extends BaseSearchEngine<TextSearchResult> {
       final titleElement = item.querySelector('h2 a');
       final title = titleElement?.text ?? '';
       var href = titleElement?.attributes['href'] ?? '';
-      if (href.contains('/ck/a?') && href.contains('&u=')) {
+      if (href.contains('/ck/a?')) {
         href = _decodeBingRedirectUrl(href) ?? href;
       }
       var bodyElement = item.querySelector('.b_caption p');
@@ -106,54 +106,22 @@ class BingEngine extends BaseSearchEngine<TextSearchResult> {
 
   String? _decodeBingRedirectUrl(String bingUrl) {
     try {
-      final uri = Uri.tryParse(bingUrl);
-      if (uri == null) return null;
-      final encodedUrl = uri.queryParameters['u'];
-      if (encodedUrl == null || encodedUrl.length < 3) return null;
-      final base64Part = encodedUrl.substring(2);
-      final decoded = Uri.decodeFull(
-        String.fromCharCodes(_base64Decode(base64Part)),
-      );
-      if (decoded.startsWith('http')) {
-        return decoded;
-      }
+      final encoded = Uri.parse(bingUrl).queryParameters['u'];
+      if (encoded == null || encoded.length <= 2) return null;
+      final text =
+          utf8.decode(base64.decode(base64.normalize(encoded.substring(2))));
+      final destination = text.contains('://') ? text : Uri.decodeFull(text);
+      final uri = Uri.tryParse(destination);
+      return uri != null &&
+              uri.host.isNotEmpty &&
+              (uri.isScheme('http') || uri.isScheme('https'))
+          ? destination
+          : null;
+    } on FormatException {
       return null;
-    } catch (e) {
+    } on ArgumentError {
+      // Uri.decodeFull rejects malformed percent escapes.
       return null;
     }
-  }
-
-  List<int> _base64Decode(String input) {
-    try {
-      var padded = input;
-      while (padded.length % 4 != 0) {
-        padded += '=';
-      }
-      padded = padded.replaceAll('-', '+').replaceAll('_', '/');
-      return _decodeBase64(padded);
-    } catch (e) {
-      return [];
-    }
-  }
-
-  List<int> _decodeBase64(String input) {
-    const alphabet =
-        'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-    final output = <int>[];
-    var buffer = 0;
-    var bitsCollected = 0;
-    for (var i = 0; i < input.length; i++) {
-      final char = input[i];
-      if (char == '=') break;
-      final value = alphabet.indexOf(char);
-      if (value == -1) continue;
-      buffer = (buffer << 6) | value;
-      bitsCollected += 6;
-      if (bitsCollected >= 8) {
-        bitsCollected -= 8;
-        output.add((buffer >> bitsCollected) & 0xFF);
-      }
-    }
-    return output;
   }
 }

@@ -13,7 +13,8 @@ class JsonRpcException implements Exception {
 
 class JsonRpcPeer {
   final Future<void> Function(Map<String, dynamic> message) _send;
-  final StreamSubscription<Map<String, dynamic>> _sub;
+  late final StreamSubscription<Map<String, dynamic>> _sub;
+  bool _closed = false;
 
   int _nextId = 1;
   final Map<String, Completer<dynamic>> _pending = {};
@@ -21,9 +22,10 @@ class JsonRpcPeer {
   JsonRpcPeer({
     required Stream<Map<String, dynamic>> incoming,
     required Future<void> Function(Map<String, dynamic> message) send,
-  })  : _send = send,
-        _sub = incoming.listen((msg) {}) {
-    _sub.onData(_onMessage);
+  }) : _send = send {
+    _sub = incoming.listen(_onMessage, onError: _finish, onDone: () {
+      _finish(StateError('MCP connection closed'));
+    }, cancelOnError: true);
   }
 
   Future<void> notify(String method, {Object? params}) {
@@ -40,6 +42,7 @@ class JsonRpcPeer {
     Object? params,
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (_closed) throw StateError('MCP connection closed');
     final id = _nextId++;
     final idKey = id.toString();
     final completer = Completer<dynamic>();
@@ -52,20 +55,24 @@ class JsonRpcPeer {
     };
     if (params != null) payload['params'] = params;
 
-    await _send(payload);
-
     try {
+      // The HTTP sender can keep listening to SSE after delivering the reply.
+      Future.sync(() => _send(payload)).then<void>((_) {},
+          onError: (Object error, StackTrace stack) {
+        _pending.remove(idKey)?.completeError(error, stack);
+      });
       return await completer.future.timeout(timeout);
     } on TimeoutException {
-      _pending.remove(idKey);
       if (method != 'initialize') {
         // Best-effort cancellation hint (server may ignore).
-        unawaited(notify('notifications/cancelled', params: {
+        notify('notifications/cancelled', params: {
           'requestId': id,
           'reason': 'timeout',
-        }));
+        }).ignore();
       }
       rethrow;
+    } finally {
+      _pending.remove(idKey);
     }
   }
 
@@ -135,16 +142,16 @@ class JsonRpcPeer {
     });
   }
 
-  Future<void> close() async {
-    try {
-      await _sub.cancel();
-    } catch (_) {}
-    for (final c in _pending.values) {
-      if (!c.isCompleted) {
-        c.completeError(StateError('JSON-RPC peer closed'));
-      }
+  void _finish(Object error) {
+    _closed = true;
+    for (final reply in _pending.values) {
+      reply.completeError(error);
     }
     _pending.clear();
   }
-}
 
+  Future<void> close() async {
+    _finish(StateError('MCP connection closed'));
+    await _sub.cancel();
+  }
+}

@@ -98,6 +98,42 @@ abstract class AppLocalizations {
     Locale('zh')
   ];
 
+  /// No description provided for @settingsSaveFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'设置保存失败，请重试。'**
+  String get settingsSaveFailed;
+
+  /// No description provided for @invalidParamValue.
+  ///
+  /// In zh, this message translates to:
+  /// **'请输入符合所选类型的值。'**
+  String get invalidParamValue;
+
+  /// No description provided for @skillReadFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法读取技能文件。'**
+  String get skillReadFailed;
+
+  /// No description provided for @skillSaveFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'技能保存失败，编辑内容已保留。'**
+  String get skillSaveFailed;
+
+  /// No description provided for @novelLoadFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法打开写作项目。'**
+  String get novelLoadFailed;
+
+  /// No description provided for @novelSaveFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'最近的修改未能保存。'**
+  String get novelSaveFailed;
+
   /// No description provided for @appTitle.
   ///
   /// In zh, this message translates to:
@@ -776,6 +812,18 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'技能'**
   String get agentSkills;
+
+  /// No description provided for @mcpLoadFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法读取 MCP 设置，请检查配置文件后重试。'**
+  String get mcpLoadFailed;
+
+  /// No description provided for @mcpSaveFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'MCP 设置保存失败，请重试。'**
+  String get mcpSaveFailed;
 
   /// No description provided for @mcpTitle.
   ///

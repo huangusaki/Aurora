@@ -445,8 +445,13 @@ class McpConnectionNotifier extends StateNotifier<McpConnectionState> {
       );
     }
 
-    await session.initialize(timeout: timeout);
-    return session;
+    try {
+      await session.initialize(timeout: timeout);
+      return session;
+    } catch (_) {
+      await session.close();
+      rethrow;
+    }
   }
 
   void _attachStderr(String serverId, McpClientSession session) {

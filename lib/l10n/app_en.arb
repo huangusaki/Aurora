@@ -1,6 +1,12 @@
 {
   "@@locale": "en",
   
+  "settingsSaveFailed": "Could not save settings. Please try again.",
+  "invalidParamValue": "Enter a value of the selected type.",
+  "skillReadFailed": "The skill file could not be read.",
+  "skillSaveFailed": "The skill could not be saved. Your changes are still open.",
+  "novelLoadFailed": "Your writing projects could not be opened.",
+  "novelSaveFailed": "Your latest edits could not be saved.",
   "appTitle": "Aurora",
   
   "newChat": "New Chat",
@@ -158,6 +164,8 @@
   "dataSettings": "Data Backup",
   "usageStats": "Usage Statistics",
   "agentSkills": "Skills",
+  "mcpLoadFailed": "Could not read MCP settings. Check the configuration file and try again.",
+  "mcpSaveFailed": "Could not save MCP settings. Please try again.",
   "mcpTitle": "MCP",
   "mcpNoServers": "No MCP servers configured",
   "mcpAddServer": "Add Server",

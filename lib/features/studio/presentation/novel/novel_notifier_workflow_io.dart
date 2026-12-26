@@ -29,13 +29,12 @@ extension NovelNotifierWorkflowIo on NovelNotifier {
     return baseId;
   }
 
-  Future<void> _ensureKnowledgeBaseBindingsForAllProjects() async {
-    if (state.projects.isEmpty) return;
-
+  Future<List<NovelProject>> _bindProjectKnowledgeBases(
+      List<NovelProject> projects) async {
     var hasChanges = false;
     final updatedProjects = <NovelProject>[];
 
-    for (final project in state.projects) {
+    for (final project in projects) {
       try {
         final baseId = await _knowledgeStorage.ensureProjectBase(
           projectId: project.id,
@@ -53,10 +52,7 @@ extension NovelNotifierWorkflowIo on NovelNotifier {
       }
     }
 
-    if (hasChanges) {
-      state = state.copyWith(projects: updatedProjects);
-      await _saveState();
-    }
+    return hasChanges ? updatedProjects : projects;
   }
 
   Future<KnowledgeBaseSummary?> getSelectedProjectKnowledgeBaseSummary() async {
@@ -99,88 +95,92 @@ extension NovelNotifierWorkflowIo on NovelNotifier {
     return File(p.join(dir.path, 'novel_writing_state.json'));
   }
 
-  Future<void> loadState() async {
+  Future<void> loadState() =>
+      _loading ??= _readState().whenComplete(() => _loading = null);
+
+  Future<void> _readState() async {
+    _saveDebounceTimer?.cancel();
+    state = state.copyWith(fileStatus: NovelFileStatus.loading);
+    late final NovelWritingState loaded;
+    await _saveQueue;
     try {
       final file = await _stateFile;
-      if (await file.exists()) {
-        final content = await file.readAsString();
-        final json = jsonDecode(content) as Map<String, dynamic>;
-        state = NovelWritingState.fromJson(json);
-
-        // Fix stuck tasks: reset 'running', 'reviewing', or 'needsRevision' tasks to 'pending' on startup
-        // since the workflow is not actually running after a restart
-        final fixedTasks = state.allTasks.map((t) {
-          if (t.status == TaskStatus.running ||
-              t.status == TaskStatus.reviewing ||
-              t.status == TaskStatus.needsRevision) {
-            return t.copyWith(status: TaskStatus.pending, retryCount: 0);
-          }
-          return t;
-        }).toList();
-
-        if (state.allTasks.any((t) =>
-                t.status == TaskStatus.running ||
-                t.status == TaskStatus.reviewing ||
-                t.status == TaskStatus.needsRevision) ||
-            state.isDecomposing) {
-          state = state.copyWith(
-            allTasks: fixedTasks,
-            isRunning: false,
-            isPaused: false,
-            isDecomposing: false,
-            decomposeStatus: null,
-            decomposeCurrentBatch: 0,
-            decomposeTotalBatches: 0,
-          );
-          unawaited(_saveState(immediate: true));
-        }
-      }
-
-      await _ensureKnowledgeBaseBindingsForAllProjects();
-    } catch (e) {
-      // Ignore load errors, start with empty state
-    } finally {
-      _isStateLoaded = true;
-    }
-  }
-
-  Future<void> _enqueueSaveWrite(String payload) {
-    _saveQueue = _saveQueue.then((_) async {
       try {
-        final file = await _stateFile;
-        await file.writeAsString(payload);
-      } catch (_) {
-        // Ignore save errors
+        final content = await file.readAsString();
+        loaded = NovelWritingState.fromJson(
+            jsonDecode(content) as Map<String, dynamic>);
+      } on PathNotFoundException {
+        loaded = const NovelWritingState();
       }
-    });
-    return _saveQueue;
+    } catch (error) {
+      AppLogger.error(
+          'NOVEL', 'Could not read writing projects (${error.runtimeType})');
+      if (mounted) {
+        state = state.copyWith(fileStatus: NovelFileStatus.loadFailed);
+      }
+      return;
+    }
+
+    if (!mounted) return;
+    final projects = await _bindProjectKnowledgeBases(loaded.projects);
+    if (!mounted) return;
+    var prepared = identical(projects, loaded.projects)
+        ? loaded
+        : loaded.copyWith(projects: projects);
+    bool wasInterrupted(NovelTask task) =>
+        task.status == TaskStatus.running ||
+        task.status == TaskStatus.reviewing ||
+        task.status == TaskStatus.needsRevision;
+    if (loaded.isDecomposing || loaded.allTasks.any(wasInterrupted)) {
+      prepared = prepared.copyWith(
+        allTasks: [
+          for (final task in loaded.allTasks)
+            if (wasInterrupted(task))
+              task.copyWith(status: TaskStatus.pending, retryCount: 0)
+            else
+              task,
+        ],
+        isRunning: false,
+        isPaused: false,
+        isDecomposing: false,
+        decomposeStatus: null,
+        decomposeCurrentBatch: 0,
+        decomposeTotalBatches: 0,
+      );
+    }
+    state = prepared;
+    if (!identical(prepared, loaded)) await _saveState(immediate: true);
   }
 
-  Future<void> _flushPendingSave() async {
-    final completer = _pendingSaveCompleter;
-    _pendingSaveCompleter = null;
-    final payload = jsonEncode(state.toJson());
-    await _enqueueSaveWrite(payload);
-    if (completer != null && !completer.isCompleted) {
-      completer.complete();
-    }
-  }
+  Future<void> retrySave() => _saveState(immediate: true);
 
   Future<void> _saveState({bool immediate = false}) {
-    if (immediate) {
-      _saveDebounceTimer?.cancel();
-      return _flushPendingSave();
-    }
-
-    if (_pendingSaveCompleter == null || _pendingSaveCompleter!.isCompleted) {
-      _pendingSaveCompleter = Completer<void>();
-    }
-
     _saveDebounceTimer?.cancel();
-    _saveDebounceTimer = Timer(const Duration(milliseconds: 250), () {
-      unawaited(_flushPendingSave());
+    if (state.fileStatus == NovelFileStatus.loading ||
+        state.fileStatus == NovelFileStatus.loadFailed) {
+      return Future.value();
+    }
+    if (immediate) return _writeState();
+    _saveDebounceTimer = Timer(const Duration(milliseconds: 250), _writeState);
+    return Future.value();
+  }
+
+  Future<void> _writeState() {
+    final snapshot = state;
+    return _saveQueue = _saveQueue.then((_) async {
+      try {
+        await writeAtomicText(await _stateFile, jsonEncode(snapshot.toJson()));
+        if (mounted && state.fileStatus == NovelFileStatus.saveFailed) {
+          state = state.copyWith(fileStatus: NovelFileStatus.ready);
+        }
+      } catch (error) {
+        AppLogger.error(
+            'NOVEL', 'Could not save writing projects (${error.runtimeType})');
+        if (mounted && state.fileStatus == NovelFileStatus.ready) {
+          state = state.copyWith(fileStatus: NovelFileStatus.saveFailed);
+        }
+      }
     });
-    return _pendingSaveCompleter!.future;
   }
 
   // ========== LLM Call Helper ==========

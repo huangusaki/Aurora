@@ -23,8 +23,7 @@ import 'background_style_options.dart';
 
 import '../../../shared/utils/avatar_cropper.dart';
 import '../../../shared/utils/avatar_storage.dart';
-import 'model_config_dialog.dart';
-import 'global_config_dialog.dart';
+import 'provider_config_dialog.dart';
 import 'settings_feedback.dart';
 import '../../sync/presentation/sync_settings_section.dart';
 import 'package:aurora/shared/theme/aurora_icons.dart';

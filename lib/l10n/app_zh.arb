@@ -1,6 +1,12 @@
 {
   "@@locale": "zh",
   
+  "settingsSaveFailed": "设置保存失败，请重试。",
+  "invalidParamValue": "请输入符合所选类型的值。",
+  "skillReadFailed": "无法读取技能文件。",
+  "skillSaveFailed": "技能保存失败，编辑内容已保留。",
+  "novelLoadFailed": "无法打开写作项目。",
+  "novelSaveFailed": "最近的修改未能保存。",
   "appTitle": "Aurora",
   
   "newChat": "新对话",
@@ -158,6 +164,8 @@
   "dataSettings": "数据备份",
   "usageStats": "数据统计",
   "agentSkills": "技能",
+  "mcpLoadFailed": "无法读取 MCP 设置，请检查配置文件后重试。",
+  "mcpSaveFailed": "MCP 设置保存失败，请重试。",
   "mcpTitle": "MCP",
   "mcpNoServers": "未配置 MCP 服务器",
   "mcpAddServer": "添加服务器",

@@ -5,7 +5,6 @@ class ChatNotifier extends StateNotifier<ChatState> {
   final ChatStorage _storage;
   String _sessionId;
   final void Function(String newId)? onSessionCreated;
-  final void Function()? onStateChanged;
   String _currentGenerationId = '';
   CancelToken? _currentCancelToken;
   double? _savedScrollOffset;
@@ -20,7 +19,6 @@ class ChatNotifier extends StateNotifier<ChatState> {
     required ChatStorage storage,
     required String sessionId,
     this.onSessionCreated,
-    this.onStateChanged,
   })  : _ref = ref,
         _storage = storage,
         _sessionId = sessionId,
@@ -46,7 +44,6 @@ class ChatNotifier extends StateNotifier<ChatState> {
   set state(ChatState value) {
     if (_isDisposed) return;
     super.state = value;
-    onStateChanged?.call();
   }
 
   @override
@@ -109,9 +106,6 @@ class ChatNotifier extends StateNotifier<ChatState> {
     await Future.microtask(() {});
     if (!mounted) return;
     state = state.copyWith(isLoadingHistory: true);
-    if (_sessionId == 'translation') {
-      await _storage.sanitizeTranslationUserMessages();
-    }
     final messages = await _storage.loadHistory(_sessionId);
     if (!mounted) return;
     String? restoredPresetName;
@@ -178,7 +172,6 @@ class ChatNotifier extends StateNotifier<ChatState> {
       onSessionCreated!(sessionPreparation.newRealId!);
     }
 
-    onStateChanged?.call();
     if (!state.isLoading ||
         state.isStreaming ||
         state.error != null ||
@@ -962,8 +955,6 @@ class ChatNotifier extends StateNotifier<ChatState> {
         await _storage.updateSessionPreset(_sessionId, '');
       }
     }
-    // Force global trigger update for indicators
-    _ref.read(chatStateUpdateTriggerProvider.notifier).state++;
   }
 
   void setSearchEngine(SearchEngine engine) {

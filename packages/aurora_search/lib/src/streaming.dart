@@ -170,31 +170,3 @@ class RateLimiter {
   void reset() => _requestTimes.clear();
   void resetEngine(String engine) => _requestTimes.remove(engine);
 }
-
-class RetryConfig {
-  const RetryConfig({
-    this.maxRetries = 3,
-    this.baseDelay = const Duration(milliseconds: 500),
-    this.maxDelay = const Duration(seconds: 10),
-    this.exponentialBackoff = true,
-    this.retryableStatusCodes = const {408, 429, 500, 502, 503, 504},
-  });
-  final int maxRetries;
-  final Duration baseDelay;
-  final Duration maxDelay;
-  final bool exponentialBackoff;
-  final Set<int> retryableStatusCodes;
-  static const none = RetryConfig(maxRetries: 0);
-  static const aggressive = RetryConfig(
-    maxRetries: 5,
-    baseDelay: Duration(milliseconds: 200),
-    maxDelay: Duration(seconds: 30),
-  );
-  Duration getDelay(int attempt) {
-    if (!exponentialBackoff) return baseDelay;
-    final delay = baseDelay * (1 << attempt);
-    return delay > maxDelay ? maxDelay : delay;
-  }
-
-  bool shouldRetry(int statusCode) => retryableStatusCodes.contains(statusCode);
-}

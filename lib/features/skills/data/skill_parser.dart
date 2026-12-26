@@ -29,8 +29,9 @@ class SkillParser {
     final yamlString = frontmatterMatch.group(1) ?? '';
     final instructions = content.substring(frontmatterMatch.end).trim();
 
-    final yaml = loadYaml(yamlString);
-    if (yaml is! YamlMap) return null;
+    final document = loadYaml(yamlString);
+    if (document is! YamlMap) return null;
+    final yaml = _normalizeYaml(document) as Map<String, dynamic>;
 
     final id = yaml['id']?.toString() ??
         directory.path.split(Platform.pathSeparator).last;
@@ -40,60 +41,48 @@ class SkillParser {
     final isEnabled = yaml['enabled'] is bool ? yaml['enabled'] as bool : true;
     final isLocked = yaml['locked'] is bool ? yaml['locked'] as bool : false;
     final forAI = yaml['for_ai'] is bool ? yaml['for_ai'] as bool : true;
-    final platforms =
-        (yaml['platforms'] as YamlList?)?.map((e) => e.toString()).toList() ??
-            ['all'];
+    final platforms = yaml['platforms'];
 
     // Parse tools if any
     final tools = <SkillTool>[];
-    if (yaml['tools'] is YamlList) {
-      for (final toolYaml in yaml['tools']) {
-        if (toolYaml is YamlMap) {
-          final toolData = _convertYamlMapToMap(toolYaml);
-          // Standard fields
-          final tName = toolData['name']?.toString() ?? '';
-          final tDesc = toolData['description']?.toString() ?? '';
-          final tSchemaRaw = toolData['input_schema'];
-          final tSchema = tSchemaRaw is Map
-              ? tSchemaRaw.map((key, value) => MapEntry('$key', value))
-              : <String, dynamic>{};
-          final tType = toolData['type']?.toString() ?? 'shell';
-          final tCommand = toolData['command']?.toString() ?? '';
+    final toolList = yaml['tools'];
+    if (toolList is List) {
+      for (final toolData in toolList.whereType<Map<String, dynamic>>()) {
+        // Standard fields
+        final tName = toolData['name']?.toString() ?? '';
+        final tDesc = toolData['description']?.toString() ?? '';
+        final tSchemaRaw = toolData['input_schema'];
+        final tSchema = tSchemaRaw is Map<String, dynamic>
+            ? tSchemaRaw
+            : <String, dynamic>{};
+        final tType = toolData['type']?.toString() ?? 'shell';
+        final tCommand = toolData['command']?.toString() ?? '';
 
-          final inputExamples =
-              (toolData['input_examples'] ?? toolData['examples'] ?? []);
-          final parsedExamples = <Map<String, dynamic>>[];
-          if (inputExamples is List) {
-            for (final example in inputExamples) {
-              if (example is YamlMap) {
-                parsedExamples.add(_convertYamlMapToMap(example));
-              } else if (example is Map) {
-                parsedExamples
-                    .add(example.map((key, value) => MapEntry('$key', value)));
-              }
-            }
-          }
+        final inputExamples =
+            (toolData['input_examples'] ?? toolData['examples'] ?? []);
+        final parsedExamples = inputExamples is List
+            ? inputExamples.whereType<Map<String, dynamic>>().toList()
+            : <Map<String, dynamic>>[];
 
-          // Everything else goes to extra
-          final extra = Map<String, dynamic>.from(toolData)
-            ..remove('name')
-            ..remove('description')
-            ..remove('input_schema')
-            ..remove('type')
-            ..remove('command')
-            ..remove('input_examples')
-            ..remove('examples');
+        // Everything else goes to extra
+        final extra = Map<String, dynamic>.from(toolData)
+          ..remove('name')
+          ..remove('description')
+          ..remove('input_schema')
+          ..remove('type')
+          ..remove('command')
+          ..remove('input_examples')
+          ..remove('examples');
 
-          tools.add(SkillTool(
-            name: tName,
-            description: tDesc,
-            inputSchema: tSchema,
-            type: tType,
-            command: tCommand,
-            extra: extra,
-            inputExamples: parsedExamples,
-          ));
-        }
+        tools.add(SkillTool(
+          name: tName,
+          description: tDesc,
+          inputSchema: tSchema,
+          type: tType,
+          command: tCommand,
+          extra: extra,
+          inputExamples: parsedExamples,
+        ));
       }
     }
 
@@ -103,29 +92,26 @@ class SkillParser {
       description: description,
       instructions: instructions,
       tools: tools,
-      metadata: _convertYamlMapToMap(yaml),
+      metadata: yaml,
+      markdownPath: skillMdFile.path,
       path: directory.path,
       isEnabled: isEnabled,
       isLocked: isLocked,
       forAI: forAI,
-      platforms: platforms,
+      platforms: platforms is List
+          ? platforms.map((e) => e.toString()).toList()
+          : ['all'],
     );
   }
 
-  static Map<String, dynamic> _convertYamlMapToMap(dynamic yamlMap) {
-    if (yamlMap is! YamlMap) return {};
-    final map = <String, dynamic>{};
-    yamlMap.forEach((key, value) {
-      if (value is YamlMap) {
-        map[key.toString()] = _convertYamlMapToMap(value);
-      } else if (value is YamlList) {
-        map[key.toString()] = value
-            .map((e) => e is YamlMap ? _convertYamlMapToMap(e) : e)
-            .toList();
-      } else {
-        map[key.toString()] = value;
-      }
-    });
-    return map;
+  static dynamic _normalizeYaml(dynamic value) {
+    if (value is YamlMap) {
+      return <String, dynamic>{
+        for (final entry in value.entries)
+          entry.key.toString(): _normalizeYaml(entry.value)
+      };
+    }
+    if (value is YamlList) return value.map(_normalizeYaml).toList();
+    return value;
   }
 }

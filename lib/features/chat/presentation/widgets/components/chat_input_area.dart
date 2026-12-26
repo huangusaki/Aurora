@@ -12,9 +12,11 @@ import '../../chat_provider.dart';
 import '../../../../assistant/presentation/assistant_provider.dart';
 import '../../../../mcp/domain/mcp_server_config.dart';
 import '../../../../mcp/presentation/mcp_bindings_provider.dart';
+import '../../../../mcp/presentation/mcp_settings_actions.dart';
 import '../../../../mcp/presentation/mcp_server_provider.dart';
 import '../../../../settings/presentation/settings_provider.dart';
 import 'attachment_aware_paste_action.dart';
+import 'chat_clipboard.dart';
 import 'payload_config_panel.dart';
 
 final RegExp _gemini3ImageModelPattern =
@@ -202,39 +204,12 @@ class _DesktopChatInputAreaState extends ConsumerState<DesktopChatInputArea>
     }
   }
 
-  Future<bool> _pastePlainTextFromClipboard() async {
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    final text = data?.text;
-    if (text == null || text.isEmpty) {
-      return false;
-    }
-
-    final selection = widget.controller.selection;
-    final currentText = widget.controller.text;
-    late final String newText;
-    late final int newSelectionIndex;
-
-    if (selection.isValid && selection.start >= 0) {
-      newText = currentText.replaceRange(selection.start, selection.end, text);
-      newSelectionIndex = selection.start + text.length;
-    } else {
-      newText = currentText + text;
-      newSelectionIndex = newText.length;
-    }
-
-    widget.controller.value = TextEditingValue(
-      text: newText,
-      selection: TextSelection.collapsed(offset: newSelectionIndex),
-    );
-    return true;
-  }
-
   Future<void> _handleToolbarPaste() async {
     final handled = await widget.onPaste();
-    if (!handled) {
-      await _pastePlainTextFromClipboard();
+    if (!handled && mounted) {
+      await pasteChatPlainText(context, widget.controller);
     }
-    _focusNode.requestFocus();
+    if (mounted) _focusNode.requestFocus();
   }
 
   void _removeOverlay() {
@@ -685,31 +660,16 @@ class _DesktopChatInputAreaState extends ConsumerState<DesktopChatInputArea>
                     ? baseIds
                     : sessionOverride.where(enabledIds.contains).toSet();
 
-                Future<void> setFollow(bool follow) async {
-                  if (follow) {
-                    await ref
-                        .read(mcpBindingsProvider.notifier)
-                        .clearSessionOverride(sessionId);
-                    return;
-                  }
-                  final next = baseIds.toList()..sort();
-                  await ref
-                      .read(mcpBindingsProvider.notifier)
-                      .setSessionOverride(sessionId, next);
-                }
-
-                Future<void> toggleServer(String serverId, bool enabled) async {
-                  final current = Set<String>.from(selectedIds);
-                  if (enabled) {
-                    current.add(serverId);
-                  } else {
-                    current.remove(serverId);
-                  }
-                  final next = current.toList()..sort();
-                  await ref
-                      .read(mcpBindingsProvider.notifier)
-                      .setSessionOverride(sessionId, next);
-                }
+                final bindings = ref.read(mcpBindingsProvider.notifier);
+                Future<void> setFollow(bool follow) => reportMcpEdit(
+                    context,
+                    bindings.setFollowing(
+                        McpBindingScope.session, sessionId, follow, baseIds));
+                Future<void> toggleServer(String serverId, bool enabled) =>
+                    reportMcpEdit(
+                        context,
+                        bindings.toggleServer(McpBindingScope.session,
+                            sessionId, serverId, enabled, enabledIds));
 
                 return Column(
                   mainAxisSize: MainAxisSize.min,
@@ -723,6 +683,7 @@ class _DesktopChatInputAreaState extends ConsumerState<DesktopChatInputArea>
                       ),
                     ),
                     const SizedBox(height: 12),
+                    if (bindingsState.error != null) Text(l10n.mcpLoadFailed),
                     if (enabledServers.isEmpty)
                       Text(l10n.mcpNoEnabledServers)
                     else ...[
@@ -1018,7 +979,7 @@ class _DesktopChatInputAreaState extends ConsumerState<DesktopChatInputArea>
                   actions: <Type, Action<Intent>>{
                     PasteTextIntent: AttachmentAwarePasteAction(
                       onCustomPaste: widget.onPaste,
-                      onFallbackPaste: _pastePlainTextFromClipboard,
+                      onFallbackPaste: () => pasteChatPlainText(context, widget.controller),
                       onAfterPaste: _focusNode.requestFocus,
                     ),
                   },
@@ -1300,31 +1261,17 @@ class MobileChatInputArea extends ConsumerWidget {
               ? baseIds
               : sessionOverride.where(enabledIds.contains).toSet();
 
-          Future<void> setFollow(bool follow) async {
-            if (follow) {
-              await ref
-                  .read(mcpBindingsProvider.notifier)
-                  .clearSessionOverride(sessionId);
-              return;
-            }
-            final next = baseIds.toList()..sort();
-            await ref
-                .read(mcpBindingsProvider.notifier)
-                .setSessionOverride(sessionId, next);
-          }
-
-          Future<void> toggleServer(String serverId, bool enabled) async {
-            final current = Set<String>.from(selectedIds);
-            if (enabled) {
-              current.add(serverId);
-            } else {
-              current.remove(serverId);
-            }
-            final next = current.toList()..sort();
-            await ref
-                .read(mcpBindingsProvider.notifier)
-                .setSessionOverride(sessionId, next);
-          }
+          final bindings = ref.read(mcpBindingsProvider.notifier);
+          Future<void> setFollow(bool follow) => reportMcpEdit(
+              context,
+              bindings.setFollowing(
+                  McpBindingScope.session, sessionId, follow, baseIds));
+          Future<void> toggleServer(
+                  String serverId, bool enabled) =>
+              reportMcpEdit(
+                  context,
+                  bindings.toggleServer(McpBindingScope.session, sessionId,
+                      serverId, enabled, enabledIds));
 
           return ConstrainedBox(
             constraints: BoxConstraints(
@@ -1347,6 +1294,8 @@ class MobileChatInputArea extends ConsumerWidget {
                             : null,
                         contentPadding: EdgeInsets.zero,
                       ),
+                      if (bindingsState.error != null)
+                        Text(l10n.mcpLoadFailed),
                       if (enabledServers.isEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: 12),
@@ -1615,4 +1564,3 @@ class MobileChatInputArea extends ConsumerWidget {
     );
   }
 }
-

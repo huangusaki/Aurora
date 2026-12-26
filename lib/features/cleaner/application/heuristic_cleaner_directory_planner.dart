@@ -2,6 +2,7 @@ import 'package:path/path.dart' as p;
 
 import '../domain/cleaner_directory_planner.dart';
 import '../domain/cleaner_models.dart';
+import '../domain/cleaner_path_policy_pack.dart';
 
 class HeuristicCleanerDirectoryPlanner implements CleanerDirectoryPlanner {
   const HeuristicCleanerDirectoryPlanner();
@@ -12,33 +13,18 @@ class HeuristicCleanerDirectoryPlanner implements CleanerDirectoryPlanner {
     required CleanerScanOptions options,
     bool Function()? shouldStop,
   }) async {
-    if (profiles.isEmpty) {
+    if (profiles.isEmpty || (shouldStop?.call() ?? false)) {
       return const CleanerDirectoryPlan(
         selectedPaths: <String>[],
         source: 'heuristic',
       );
     }
 
-    if (shouldStop?.call() ?? false) {
-      return const CleanerDirectoryPlan(
-        selectedPaths: <String>[],
-        source: 'heuristic',
-      );
-    }
-
-    final suspicious = profiles
+    final sorted = profiles
         .where((profile) =>
             profile.suspicionScore > 0 ||
             profile.immediateBytes >= options.profileSuspiciousMinBytes)
-        .toList(growable: false);
-    if (suspicious.isEmpty) {
-      return const CleanerDirectoryPlan(
-        selectedPaths: <String>[],
-        source: 'heuristic',
-      );
-    }
-
-    final sorted = suspicious.toList(growable: false)
+        .toList(growable: false)
       ..sort((a, b) {
         final byRoot = (b.userSelectedRoot ? 1 : 0) - (a.userSelectedRoot ? 1 : 0);
         if (byRoot != 0) return byRoot;
@@ -59,7 +45,7 @@ class HeuristicCleanerDirectoryPlanner implements CleanerDirectoryPlanner {
         break;
       }
       final normalized = p.normalize(profile.path);
-      if (_hasPathOverlap(normalized, selectedPaths)) {
+      if (CleanerPathPolicyPack.overlapsAnyDirectory(normalized, selectedPaths)) {
         continue;
       }
       selectedPaths.add(normalized);
@@ -69,34 +55,6 @@ class HeuristicCleanerDirectoryPlanner implements CleanerDirectoryPlanner {
       selectedPaths: selectedPaths,
       source: 'heuristic',
     );
-  }
-
-  bool _hasPathOverlap(String path, List<String> selectedPaths) {
-    for (final selected in selectedPaths) {
-      if (_isSameOrUnderPath(path, selected) ||
-          _isSameOrUnderPath(selected, path)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  bool _isSameOrUnderPath(String path, String base) {
-    var normalizedPath = path.toLowerCase().replaceAll('\\', '/');
-    var normalizedBase = base.toLowerCase().replaceAll('\\', '/');
-    while (normalizedPath.contains('//')) {
-      normalizedPath = normalizedPath.replaceAll('//', '/');
-    }
-    while (normalizedBase.contains('//')) {
-      normalizedBase = normalizedBase.replaceAll('//', '/');
-    }
-    if (normalizedPath == normalizedBase) {
-      return true;
-    }
-    if (!normalizedBase.endsWith('/')) {
-      normalizedBase = '$normalizedBase/';
-    }
-    return normalizedPath.startsWith(normalizedBase);
   }
 }
 

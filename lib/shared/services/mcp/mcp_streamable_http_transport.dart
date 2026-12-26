@@ -71,6 +71,7 @@ class McpStreamableHttpTransport implements McpTransport {
   Uri? _legacyEndpointUri;
   StreamSubscription<String>? _legacySseSub;
   Completer<Uri>? _legacyEndpointCompleter;
+  Future<void>? _legacyDiscovery;
 
   @override
   Stream<Map<String, dynamic>> get incoming => _incomingController.stream;
@@ -127,7 +128,8 @@ class McpStreamableHttpTransport implements McpTransport {
     }
   }
 
-  Future<void> _postAndPipeResponse(Uri uri, Map<String, dynamic> message) async {
+  Future<void> _postAndPipeResponse(
+      Uri uri, Map<String, dynamic> message) async {
     final client = _client;
     if (client == null) {
       throw StateError('MCP HTTP transport is not connected');
@@ -136,7 +138,8 @@ class McpStreamableHttpTransport implements McpTransport {
     final req = await client.postUrl(uri);
     _applyCommonHeaders(req.headers);
     req.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
-    req.headers.set(HttpHeaders.acceptHeader, 'application/json, text/event-stream');
+    req.headers
+        .set(HttpHeaders.acceptHeader, 'application/json, text/event-stream');
 
     final encoded = jsonEncode(message);
     req.add(utf8.encode(encoded));
@@ -145,11 +148,7 @@ class McpStreamableHttpTransport implements McpTransport {
     _captureSessionId(res.headers);
 
     final status = res.statusCode;
-    if (status >= 400 && status < 500) {
-      final body = await res.transform(utf8.decoder).join();
-      throw HttpException('HTTP $status: $body', uri: uri);
-    }
-    if (status >= 500) {
+    if (status >= 400) {
       final body = await res.transform(utf8.decoder).join();
       throw HttpException('HTTP $status: $body', uri: uri);
     }
@@ -183,7 +182,7 @@ class McpStreamableHttpTransport implements McpTransport {
   }
 
   void _captureSessionId(HttpHeaders headers) {
-    final value = headers.value('Mcp-Session-Id') ?? headers.value('MCP-Session-Id');
+    final value = headers.value('Mcp-Session-Id');
     final sid = value?.trim();
     if (sid != null && sid.isNotEmpty) {
       _sessionId = sid;
@@ -192,7 +191,8 @@ class McpStreamableHttpTransport implements McpTransport {
 
   Future<void> _pipeSseStream(HttpClientResponse res) async {
     final parser = _SseParser();
-    await for (final line in res.transform(utf8.decoder).transform(const LineSplitter())) {
+    await for (final line
+        in res.transform(utf8.decoder).transform(const LineSplitter())) {
       final event = parser.addLine(line);
       if (event == null) continue;
       _handleSseEvent(event);
@@ -207,7 +207,8 @@ class McpStreamableHttpTransport implements McpTransport {
     // Legacy handshake: endpoint discovery.
     if (name == 'endpoint') {
       final uri = Uri.tryParse(data);
-      final resolved = uri == null ? null : (uri.hasScheme ? uri : baseUri.resolveUri(uri));
+      final resolved =
+          uri == null ? null : (uri.hasScheme ? uri : baseUri.resolveUri(uri));
       if (resolved != null) {
         _legacyEndpointUri = resolved;
         _legacyEndpointCompleter?.complete(resolved);
@@ -239,18 +240,16 @@ class McpStreamableHttpTransport implements McpTransport {
     }
   }
 
-  Future<void> _ensureLegacySseConnected() async {
-    if (_legacyEndpointUri != null) return;
-    if (_legacyEndpointCompleter != null) {
-      await _legacyEndpointCompleter!.future;
-      return;
-    }
+  Future<void> _ensureLegacySseConnected() {
+    if (_legacyEndpointUri != null) return Future.value();
+    return _legacyDiscovery ??= _openLegacyStream().whenComplete(() {
+      _legacyDiscovery = null;
+    });
+  }
 
+  Future<void> _openLegacyStream() async {
     final client = _client;
     if (client == null) throw StateError('MCP HTTP transport is not connected');
-
-    final completer = Completer<Uri>();
-    _legacyEndpointCompleter = completer;
 
     final req = await client.getUrl(baseUri);
     _applyCommonHeaders(req.headers);
@@ -259,10 +258,11 @@ class McpStreamableHttpTransport implements McpTransport {
 
     if (res.statusCode >= 400) {
       final body = await res.transform(utf8.decoder).join();
-      _legacyEndpointCompleter = null;
       throw HttpException('HTTP ${res.statusCode}: $body', uri: baseUri);
     }
 
+    final completer = Completer<Uri>();
+    _legacyEndpointCompleter = completer;
     final parser = _SseParser();
     _legacySseSub = res
         .transform(utf8.decoder)
@@ -271,13 +271,19 @@ class McpStreamableHttpTransport implements McpTransport {
       final event = parser.addLine(line);
       if (event == null) return;
       _handleSseEvent(event);
-    }, onError: (_) {}, onDone: () {
+    }, onError: (Object error) {
+      if (!completer.isCompleted) completer.completeError(error);
+    }, onDone: () {
       if (!completer.isCompleted) {
         completer.completeError(StateError('Legacy SSE stream closed'));
       }
     });
 
-    await completer.future;
+    try {
+      await completer.future;
+    } finally {
+      _legacyEndpointCompleter = null;
+    }
   }
 
   @override
@@ -287,6 +293,10 @@ class McpStreamableHttpTransport implements McpTransport {
       await _legacySseSub?.cancel();
     } catch (_) {}
     _legacySseSub = null;
+    final pending = _legacyEndpointCompleter;
+    if (pending != null && !pending.isCompleted) {
+      pending.completeError(StateError('MCP connection closed'));
+    }
     _legacyEndpointCompleter = null;
 
     try {
@@ -299,4 +309,3 @@ class McpStreamableHttpTransport implements McpTransport {
     } catch (_) {}
   }
 }
-

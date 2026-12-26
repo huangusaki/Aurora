@@ -7,7 +7,6 @@ import 'package:aurora/features/chat/presentation/chat_provider.dart';
 import 'package:aurora/features/chat/presentation/topic_provider.dart';
 import 'package:aurora/features/chat/presentation/widgets/chat_view.dart';
 import 'package:aurora/features/chat/presentation/widgets/topic_dropdown.dart';
-import 'package:aurora/features/settings/presentation/settings_provider.dart';
 import 'package:aurora/l10n/app_localizations.dart';
 import 'package:aurora/shared/utils/number_format_utils.dart';
 import 'package:aurora/shared/utils/platform_utils.dart';
@@ -42,6 +41,28 @@ Color? _resolveSessionStatusColor(ChatState? sessionState) {
     return Colors.green;
   }
   return null;
+}
+
+class _SessionStatusDot extends ConsumerWidget {
+  final String sessionId;
+  final bool mobile;
+  const _SessionStatusDot(this.sessionId, {this.mobile = false});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final color = ref.watch(
+      chatSessionStateProvider(sessionId).select(_resolveSessionStatusColor),
+    );
+    if (color == null) return SizedBox(width: mobile ? 2 : 0);
+    return Padding(
+      padding: EdgeInsets.only(right: mobile ? 6 : 8),
+      child: Container(
+        width: 6,
+        height: 6,
+        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+      ),
+    );
+  }
 }
 
 Widget _buildTreeToggleControl({
@@ -348,15 +369,6 @@ class _SessionListState extends ConsumerState<_SessionList> {
 
   @override
   Widget build(BuildContext context) {
-    final manager = ref.watch(chatSessionManagerProvider);
-    ref.watch(chatStateUpdateTriggerProvider);
-    ref.listen(selectedHistorySessionIdProvider, (_, next) {
-      if (next != null && next != 'new_chat' && next != 'translation') {
-        final storage = ref.read(settingsStorageProvider);
-        storage.saveLastSessionId(next);
-      }
-    });
-
     final searchQuery = ref.watch(sessionSearchQueryProvider);
     if (_searchController.text != searchQuery) {
       _searchController.value = _searchController.value.copyWith(
@@ -538,10 +550,6 @@ class _SessionListState extends ConsumerState<_SessionList> {
                         final session = treeItem.session;
                         final isSelected =
                             session.sessionId == widget.selectedSessionId;
-                        final sessionState =
-                            manager.getState(session.sessionId);
-                        final statusColor =
-                            _resolveSessionStatusColor(sessionState);
                         return ReorderableDragStartListener(
                           key: Key(session.sessionId),
                           index: index,
@@ -550,7 +558,6 @@ class _SessionListState extends ConsumerState<_SessionList> {
                             child: _SessionItem(
                               session: session,
                               isSelected: isSelected,
-                              statusColor: statusColor,
                               onTap: () async {
                                 final currentId =
                                     ref.read(selectedHistorySessionIdProvider);
@@ -622,7 +629,6 @@ class _SessionListState extends ConsumerState<_SessionList> {
 class _SessionItem extends ConsumerStatefulWidget {
   final SessionEntity session;
   final bool isSelected;
-  final Color? statusColor;
   final VoidCallback onTap;
   final VoidCallback onDelete;
   final void Function(String newTitle) onRename;
@@ -634,7 +640,6 @@ class _SessionItem extends ConsumerStatefulWidget {
   const _SessionItem({
     required this.session,
     required this.isSelected,
-    required this.statusColor,
     required this.onTap,
     required this.onDelete,
     required this.onRename,
@@ -732,18 +737,7 @@ class _SessionItemState extends ConsumerState<_SessionItem> {
                   reserveSpaceWhenHidden: !widget.isMobile,
                 ),
                 const SizedBox(width: 4),
-                if (widget.statusColor != null)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: Container(
-                      width: 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: widget.statusColor,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  ),
+                _SessionStatusDot(widget.session.sessionId),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -828,8 +822,6 @@ class SessionListWidget extends ConsumerWidget {
     if (sessionsState.isLoading && sessionsState.sessions.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
-    final manager = ref.watch(chatSessionManagerProvider);
-    ref.watch(chatStateUpdateTriggerProvider);
     final searchQuery = ref.watch(sessionSearchQueryProvider);
     final selectedTopicId = ref.watch(selectedTopicIdProvider);
     final collapsedSessionIds = ref.watch(collapsedHistorySessionIdsProvider);
@@ -865,8 +857,6 @@ class SessionListWidget extends ConsumerWidget {
         final treeItem = visibleSessionItems[index];
         final session = treeItem.session;
         final isSelected = session.sessionId == selectedSessionId;
-        final sessionState = manager.getState(session.sessionId);
-        final statusColor = _resolveSessionStatusColor(sessionState);
         final l10n = AppLocalizations.of(context)!;
         return ReorderableDelayedDragStartListener(
           key: Key(session.sessionId),
@@ -910,19 +900,7 @@ class SessionListWidget extends ConsumerWidget {
                     showLeafIndicator: treeItem.depth > 0,
                     leafColor: Theme.of(context).hintColor,
                   ),
-                  if (statusColor != null)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: Container(
-                        width: 6,
-                        height: 6,
-                        decoration: BoxDecoration(
-                          color: statusColor,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                    ),
-                  if (statusColor == null) const SizedBox(width: 2),
+                  _SessionStatusDot(session.sessionId, mobile: true),
                   const SizedBox(width: 2),
                   Expanded(
                     child: Text(
@@ -977,4 +955,3 @@ class SessionListWidget extends ConsumerWidget {
     );
   }
 }
-

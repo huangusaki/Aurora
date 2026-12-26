@@ -14,6 +14,7 @@ import '../../core/error/app_error_type.dart';
 import '../utils/app_logger.dart';
 import '../utils/base64_utils.dart';
 import '../utils/file_snapshot_cache.dart';
+import '../utils/image_format_utils.dart';
 import '../utils/llm_stream_log_accumulator.dart';
 import 'attachment_mime.dart';
 import 'capability_route_resolver.dart';
@@ -1057,23 +1058,17 @@ class OpenAILLMService implements LLMService {
     return result;
   }
 
-  int _estimateRequestSize(List<Map<String, dynamic>> apiMessages) {
-    try {
-      final json = jsonEncode(apiMessages);
-      return utf8.encode(json).length;
-    } catch (e) {
-      return 0;
-    }
-  }
-
   Future<List<Map<String, dynamic>>> _compressApiMessagesIfNeeded(
       List<Map<String, dynamic>> apiMessages) async {
-    const maxSizeBytes = 4 * 1024 * 1024;
-    final currentSize = _estimateRequestSize(apiMessages);
-    if (currentSize <= maxSizeBytes) {
+    if (!apiMessages
+        .any((message) => _contentHasImagePart(message['content']))) {
       return apiMessages;
     }
     try {
+      const maxSizeBytes = 4 * 1024 * 1024;
+      if (JsonUtf8Encoder().convert(apiMessages).length <= maxSizeBytes) {
+        return apiMessages;
+      }
       return await compute(_compressImagesTask, apiMessages);
     } catch (e) {
       _debugLog(

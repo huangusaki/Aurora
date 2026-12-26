@@ -104,7 +104,7 @@ class McpClientSession {
         _transport.updateProtocolVersion(negotiated);
       }
     }
-    await _peer.notify('notifications/initialized');
+    await _peer.notify('notifications/initialized').timeout(timeout);
     _initialized = true;
   }
 

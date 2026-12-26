@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:fluent_ui/fluent_ui.dart' as fluent;
@@ -9,12 +8,12 @@ import 'package:aurora/features/settings/presentation/settings_provider.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:aurora/l10n/app_localizations.dart';
 
-import 'package:super_clipboard/super_clipboard.dart';
 import 'package:image_picker/image_picker.dart';
 import '../chat_provider.dart';
 
 import '../../../history/presentation/widgets/hover_image_preview.dart';
 
+import 'components/chat_clipboard.dart';
 import 'components/chat_utils.dart';
 import 'package:aurora/shared/utils/platform_utils.dart';
 import 'package:aurora/shared/widgets/aurora_notice.dart';
@@ -530,206 +529,9 @@ class ChatViewState extends ConsumerState<ChatView> {
     }
   }
 
-  Future<bool> _handlePaste() async {
-    final clipboard = SystemClipboard.instance;
-    if (clipboard == null) return false;
-    const maxAttempts = 10;
-    for (int attempt = 0; attempt < maxAttempts; attempt++) {
-      ClipboardReader reader;
-      try {
-        reader = await clipboard.read();
-      } catch (e) {
-        if (attempt == maxAttempts - 1) {
-          debugPrint('Failed to read clipboard: $e');
-          return false;
-        }
-        await Future.delayed(const Duration(milliseconds: 200));
-        continue;
-      }
-
-      bool handled = false;
-      try {
-        handled = await _processReader(reader);
-      } catch (e) {
-        debugPrint('Failed to process clipboard: $e');
-      }
-
-      if (handled) return true;
-      if (attempt < maxAttempts - 1) {
-        await Future.delayed(const Duration(milliseconds: 200));
-      }
-    }
-    return false;
-  }
-
-  Future<String?> _saveClipboardFileAsAttachment(
-    ClipboardReader reader,
-    FileFormat format,
-    String extension,
-  ) async {
-    final completer = Completer<String?>();
-    reader.getFile(format, (file) async {
-      try {
-        final attachDir = await getAttachmentsDir();
-        final path =
-            '${attachDir.path}${Platform.pathSeparator}paste_${DateTime.now().millisecondsSinceEpoch}.$extension';
-        final stream = file.getStream();
-        final bytes = <int>[];
-        await for (final chunk in stream) {
-          bytes.addAll(chunk);
-        }
-        if (bytes.isEmpty) {
-          completer.complete(null);
-          return;
-        }
-        await File(path).writeAsBytes(bytes);
-        completer.complete(path);
-      } catch (_) {
-        completer.complete(null);
-      }
-    });
-
-    try {
-      return await completer.future.timeout(const Duration(seconds: 2));
-    } catch (_) {
-      return null;
-    }
-  }
-
-  Future<bool> _processReader(ClipboardReader reader) async {
-    if (reader.canProvide(Formats.png)) {
-      final imagePath =
-          await _saveClipboardFileAsAttachment(reader, Formats.png, 'png');
-      if (imagePath != null && mounted) {
-        if (!_attachments.contains(imagePath)) {
-          setState(() => _attachments.add(imagePath));
-        }
-        return true;
-      }
-    }
-    if (reader.canProvide(Formats.jpeg)) {
-      final imagePath =
-          await _saveClipboardFileAsAttachment(reader, Formats.jpeg, 'jpg');
-      if (imagePath != null && mounted) {
-        if (!_attachments.contains(imagePath)) {
-          setState(() => _attachments.add(imagePath));
-        }
-        return true;
-      }
-    }
-    if (reader.canProvide(Formats.gif)) {
-      final imagePath =
-          await _saveClipboardFileAsAttachment(reader, Formats.gif, 'gif');
-      if (imagePath != null && mounted) {
-        if (!_attachments.contains(imagePath)) {
-          setState(() => _attachments.add(imagePath));
-        }
-        return true;
-      }
-    }
-    if (reader.canProvide(Formats.webp)) {
-      final imagePath =
-          await _saveClipboardFileAsAttachment(reader, Formats.webp, 'webp');
-      if (imagePath != null && mounted) {
-        if (!_attachments.contains(imagePath)) {
-          setState(() => _attachments.add(imagePath));
-        }
-        return true;
-      }
-    }
-    if (reader.canProvide(Formats.bmp)) {
-      final imagePath =
-          await _saveClipboardFileAsAttachment(reader, Formats.bmp, 'bmp');
-      if (imagePath != null && mounted) {
-        if (!_attachments.contains(imagePath)) {
-          setState(() => _attachments.add(imagePath));
-        }
-        return true;
-      }
-    }
-    if (reader.canProvide(Formats.tiff)) {
-      final imagePath =
-          await _saveClipboardFileAsAttachment(reader, Formats.tiff, 'tiff');
-      if (imagePath != null && mounted) {
-        if (!_attachments.contains(imagePath)) {
-          setState(() => _attachments.add(imagePath));
-        }
-        return true;
-      }
-    }
-    if (reader.canProvide(Formats.fileUri)) {
-      final uri = await reader.readValue(Formats.fileUri);
-      if (uri != null) {
-        final path = uri.toFilePath();
-        final lower = path.toLowerCase();
-        if (lower.endsWith('.png') ||
-            lower.endsWith('.jpg') ||
-            lower.endsWith('.jpeg') ||
-            lower.endsWith('.webp') ||
-            lower.endsWith('.gif') ||
-            lower.endsWith('.bmp') ||
-            lower.endsWith('.tif') ||
-            lower.endsWith('.tiff')) {
-          if (mounted) {
-            if (!_attachments.contains(path)) {
-              setState(() => _attachments.add(path));
-            }
-            return true;
-          }
-        }
-      }
-    }
-    if (reader.canProvide(Formats.htmlText)) {
-      try {
-        final html = await reader.readValue(Formats.htmlText);
-        if (html != null) {
-          final RegExp imgRegex =
-              RegExp(r'<img[^>]+src="([^"]+)"', caseSensitive: false);
-          final match = imgRegex.firstMatch(html);
-          if (match != null) {
-            String src = match.group(1) ?? '';
-            if (src.startsWith('file:///')) {
-              Uri fileUri = Uri.parse(src);
-              String filePath = fileUri.toFilePath();
-              if (File(filePath).existsSync()) {
-                if (mounted) {
-                  if (!_attachments.contains(filePath)) {
-                    setState(() => _attachments.add(filePath));
-                  }
-                  return true;
-                }
-              }
-            }
-          }
-        }
-      } catch (e) {
-        debugPrint('Error parsing HTML clipboard: $e');
-      }
-    }
-    if (reader.canProvide(Formats.plainText)) {
-      final text = await reader.readValue(Formats.plainText);
-      if (text != null && text.isNotEmpty) {
-        final selection = _controller.selection;
-        final currentText = _controller.text;
-        String newText;
-        int newSelectionIndex;
-        if (selection.isValid && selection.start >= 0) {
-          newText =
-              currentText.replaceRange(selection.start, selection.end, text);
-          newSelectionIndex = selection.start + text.length;
-        } else {
-          newText = currentText + text;
-          newSelectionIndex = newText.length;
-        }
-        _controller.value = TextEditingValue(
-          text: newText,
-          selection: TextSelection.collapsed(offset: newSelectionIndex),
-        );
-        return true;
-      }
-    }
-    return false;
-  }
+  Future<bool> _handlePaste() => pasteChatClipboard(context, _controller, (path) {
+    if (!_attachments.contains(path)) setState(() => _attachments.add(path));
+  });
 
   Future<void> _sendMessage() async {
     final text = _controller.text;
@@ -780,14 +582,14 @@ class ChatViewState extends ConsumerState<ChatView> {
       _displayOrderIds = const [];
       _displayIndexById = {};
     }
-    ref.watch(chatStateUpdateTriggerProvider);
     final notifier = ref.watch(chatSessionNotifierProvider(widget.sessionId));
     _notifier = notifier;
     final keepChatScrollPositionOnResponse = ref.watch(
       settingsProvider
           .select((value) => value.keepChatScrollPositionOnResponse),
     );
-    final chatState = notifier.currentState;
+    final chatState = ref.watch(chatSessionStateProvider(widget.sessionId)) ??
+        notifier.currentState;
     final messages = chatState.messages;
     final isLoading = chatState.isLoading;
     final isStreamingResponse = isLoading && chatState.isStreaming;

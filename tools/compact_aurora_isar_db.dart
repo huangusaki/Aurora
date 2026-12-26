@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:isar_community/isar.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:aurora/features/settings/data/aurora_isar_schemas.dart';
+
 import 'aurora_isar_tooling.dart';
 
 class _Options {

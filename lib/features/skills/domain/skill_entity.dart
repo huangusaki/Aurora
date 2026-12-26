@@ -6,6 +6,7 @@ class Skill {
   final List<SkillTool> tools;
   final Map<String, dynamic> metadata;
   final String path;
+  final String markdownPath;
   final bool isEnabled;
   final bool isLocked;
   final bool forAI;
@@ -19,6 +20,7 @@ class Skill {
     this.tools = const [],
     this.metadata = const {},
     required this.path,
+    required this.markdownPath,
     this.isEnabled = true,
     this.isLocked = false,
     this.forAI = true,
@@ -33,6 +35,7 @@ class Skill {
     List<SkillTool>? tools,
     Map<String, dynamic>? metadata,
     String? path,
+    String? markdownPath,
     bool? isEnabled,
     bool? isLocked,
     bool? forAI,
@@ -46,49 +49,12 @@ class Skill {
       tools: tools ?? this.tools,
       metadata: metadata ?? this.metadata,
       path: path ?? this.path,
+      markdownPath: markdownPath ?? this.markdownPath,
       isEnabled: isEnabled ?? this.isEnabled,
       isLocked: isLocked ?? this.isLocked,
       forAI: forAI ?? this.forAI,
       platforms: platforms ?? this.platforms,
     );
-  }
-
-  factory Skill.fromJson(Map<String, dynamic> json) {
-    return Skill(
-      id: json['id'] as String,
-      name: json['name'] as String,
-      description: json['description'] as String,
-      instructions: json['instructions'] as String,
-      tools: (json['tools'] as List<dynamic>?)
-              ?.map((e) => SkillTool.fromJson(e as Map<String, dynamic>))
-              .toList() ??
-          const [],
-      metadata: json['metadata'] as Map<String, dynamic>? ?? const {},
-      path: json['path'] as String,
-      isEnabled: json['isEnabled'] as bool? ?? true,
-      isLocked: json['isLocked'] as bool? ?? false,
-      forAI: json['forAI'] as bool? ?? true,
-      platforms: (json['platforms'] as List<dynamic>?)
-              ?.map((e) => e.toString())
-              .toList() ??
-          const ['all'],
-    );
-  }
-
-  Map<String, dynamic> toJson() {
-    return {
-      'id': id,
-      'name': name,
-      'description': description,
-      'instructions': instructions,
-      'tools': tools.map((e) => e.toJson()).toList(),
-      'metadata': metadata,
-      'path': path,
-      'isEnabled': isEnabled,
-      'isLocked': isLocked,
-      'forAI': forAI,
-      'platforms': platforms,
-    };
   }
 
   bool isCompatible(String currentPlatform) {
@@ -128,31 +94,4 @@ class SkillTool {
     this.extra = const {},
     this.inputExamples = const [],
   });
-
-  factory SkillTool.fromJson(Map<String, dynamic> json) {
-    return SkillTool(
-      name: json['name'] as String,
-      description: json['description'] as String,
-      inputSchema: json['inputSchema'] as Map<String, dynamic>,
-      type: json['type'] as String,
-      command: json['command'] as String,
-      extra: json['extra'] as Map<String, dynamic>? ?? const {},
-      inputExamples: (json['inputExamples'] as List<dynamic>?)
-              ?.map((e) => e as Map<String, dynamic>)
-              .toList() ??
-          const [],
-    );
-  }
-
-  Map<String, dynamic> toJson() {
-    return {
-      'name': name,
-      'description': description,
-      'inputSchema': inputSchema,
-      'type': type,
-      'command': command,
-      'extra': extra,
-      'inputExamples': inputExamples,
-    };
-  }
 }

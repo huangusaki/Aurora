@@ -32,7 +32,7 @@ class CleanerPathPolicyPack {
       final oneDriveConsumer = _env('OneDriveConsumer');
       final bootRoot = '$systemDrive\\Boot';
       final recoveryRoot = '$systemDrive\\Recovery';
-      final userDataPrefixes = _normalizePrefixes([
+      final userDataPrefixes = normalizePrefixes([
         if (_hasText(userProfile)) _joinWin(userProfile!, 'Desktop'),
         if (_hasText(userProfile)) _joinWin(userProfile!, 'Documents'),
         if (_hasText(userProfile)) _joinWin(userProfile!, 'Pictures'),
@@ -43,7 +43,7 @@ class CleanerPathPolicyPack {
         if (_hasText(oneDriveConsumer)) oneDriveConsumer!,
       ]);
 
-      final protectedPrefixes = _normalizePrefixes([
+      final protectedPrefixes = normalizePrefixes([
         '$systemRoot\\System32',
         '$systemRoot\\SysWOW64',
         '$systemRoot\\WinSxS',
@@ -57,7 +57,7 @@ class CleanerPathPolicyPack {
         ...userDataPrefixes,
       ]);
 
-      final excludedPrefixes = _normalizePrefixes([
+      final excludedPrefixes = normalizePrefixes([
         '$systemRoot\\System32',
         '$systemRoot\\WinSxS',
         '$systemRoot\\servicing',
@@ -75,7 +75,7 @@ class CleanerPathPolicyPack {
 
     if (PlatformUtils.isMacOS) {
       final home = _env('HOME');
-      final userDataPrefixes = _normalizePrefixes([
+      final userDataPrefixes = normalizePrefixes([
         if (_hasText(home)) _joinPosix(home!, 'Desktop'),
         if (_hasText(home)) _joinPosix(home!, 'Documents'),
         if (_hasText(home)) _joinPosix(home!, 'Pictures'),
@@ -83,7 +83,7 @@ class CleanerPathPolicyPack {
         if (_hasText(home)) _joinPosix(home!, 'Music'),
         if (_hasText(home)) _joinPosix(home!, 'Library/Mobile Documents'),
       ]);
-      final protectedPrefixes = _normalizePrefixes([
+      final protectedPrefixes = normalizePrefixes([
         '/System',
         '/Applications',
         '/Library',
@@ -94,7 +94,7 @@ class CleanerPathPolicyPack {
         '/Library/Extensions',
         ...userDataPrefixes,
       ]);
-      final excludedPrefixes = _normalizePrefixes([
+      final excludedPrefixes = normalizePrefixes([
         '/System',
         '/Applications',
         '/Library',
@@ -109,14 +109,14 @@ class CleanerPathPolicyPack {
 
     if (PlatformUtils.isLinux) {
       final home = _env('HOME');
-      final userDataPrefixes = _normalizePrefixes([
+      final userDataPrefixes = normalizePrefixes([
         if (_hasText(home)) _joinPosix(home!, 'Desktop'),
         if (_hasText(home)) _joinPosix(home!, 'Documents'),
         if (_hasText(home)) _joinPosix(home!, 'Pictures'),
         if (_hasText(home)) _joinPosix(home!, 'Videos'),
         if (_hasText(home)) _joinPosix(home!, 'Music'),
       ]);
-      final protectedPrefixes = _normalizePrefixes([
+      final protectedPrefixes = normalizePrefixes([
         '/bin',
         '/sbin',
         '/usr/bin',
@@ -132,7 +132,7 @@ class CleanerPathPolicyPack {
         '/lib64',
         ...userDataPrefixes,
       ]);
-      final excludedPrefixes = _normalizePrefixes([
+      final excludedPrefixes = normalizePrefixes([
         '/proc',
         '/sys',
         '/dev',
@@ -166,7 +166,7 @@ class CleanerPathPolicyPack {
         '/sdcard/Notifications',
         '/sdcard/Documents',
       ];
-      final protectedPrefixes = _normalizePrefixes([
+      final protectedPrefixes = normalizePrefixes([
         '/system',
         '/vendor',
         '/product',
@@ -177,7 +177,7 @@ class CleanerPathPolicyPack {
         '/storage/emulated/0/Android/obb',
         ...sharedMediaPrefixes,
       ]);
-      final excludedPrefixes = _normalizePrefixes([
+      final excludedPrefixes = normalizePrefixes([
         '/system',
         '/vendor',
         '/product',
@@ -194,17 +194,17 @@ class CleanerPathPolicyPack {
 
     if (PlatformUtils.isIOS) {
       final home = _env('HOME');
-      final userDataPrefixes = _normalizePrefixes([
+      final userDataPrefixes = normalizePrefixes([
         if (_hasText(home)) _joinPosix(home!, 'Documents'),
         if (_hasText(home)) _joinPosix(home!, 'Library/Application Support'),
         if (_hasText(home)) _joinPosix(home!, 'Library/CloudStorage'),
       ]);
-      final protectedPrefixes = _normalizePrefixes([
+      final protectedPrefixes = normalizePrefixes([
         '/System',
         '/private/var/mobile/Library',
         ...userDataPrefixes,
       ]);
-      final excludedPrefixes = _normalizePrefixes([
+      final excludedPrefixes = normalizePrefixes([
         '/System',
         ...userDataPrefixes,
       ]);
@@ -215,10 +215,6 @@ class CleanerPathPolicyPack {
     }
 
     return CleanerPathPolicy.empty;
-  }
-
-  static List<String> normalizePrefixes(Iterable<String> rawPrefixes) {
-    return _normalizePrefixes(rawPrefixes);
   }
 
   static bool matchesAnyPrefix(
@@ -232,27 +228,33 @@ class CleanerPathPolicyPack {
     return false;
   }
 
+  static bool overlapsAnyDirectory(String path, Iterable<String> selected) {
+    final candidate = _directoryPrefix(path);
+    return selected.any((other) {
+      final prefix = _directoryPrefix(other);
+      return candidate.startsWith(prefix) || prefix.startsWith(candidate);
+    });
+  }
+
+  static String _directoryPrefix(String path) {
+    final value = path.toLowerCase().replaceAll(RegExp(r'[\\/]+'), '/');
+    return value.endsWith('/') ? value : '$value/';
+  }
+
   static bool allowedByPrefixes(
     String path,
     Iterable<String> normalizedAllowedPrefixes,
   ) {
-    final allowed = normalizedAllowedPrefixes.toList(growable: false);
-    if (allowed.isEmpty) return true;
-    return matchesAnyPrefix(path, allowed);
+    return normalizedAllowedPrefixes.isEmpty ||
+        matchesAnyPrefix(path, normalizedAllowedPrefixes);
   }
 
   static String _normalizePath(String raw) {
-    var value = raw.trim().replaceAll('\\', '/');
-    if (value.isEmpty) return '';
-    if (!value.startsWith('/')) value = '/$value';
-    while (value.contains('//')) {
-      value = value.replaceAll('//', '/');
-    }
-    if (!value.endsWith('/')) value = '$value/';
-    return value.toLowerCase();
+    final value = raw.trim();
+    return value.isEmpty ? '' : _directoryPrefix('/$value');
   }
 
-  static List<String> _normalizePrefixes(Iterable<String> rawPrefixes) {
+  static List<String> normalizePrefixes(Iterable<String> rawPrefixes) {
     final set = <String>{};
     for (final raw in rawPrefixes) {
       final normalized = _normalizePath(raw);

@@ -4,6 +4,7 @@ import '../../chat/domain/message.dart';
 import '../../../shared/services/llm_service.dart';
 import '../domain/cleaner_directory_planner.dart';
 import '../domain/cleaner_models.dart';
+import '../domain/cleaner_path_policy_pack.dart';
 import 'heuristic_cleaner_directory_planner.dart';
 
 class LlmCleanerDirectoryPlanner implements CleanerDirectoryPlanner {
@@ -136,7 +137,7 @@ class LlmCleanerDirectoryPlanner implements CleanerDirectoryPlanner {
         if (normalizedSelected.length >= options.profileSuspiciousDirCount) {
           break;
         }
-        if (_hasPathOverlap(normalized, normalizedSelected)) {
+        if (CleanerPathPolicyPack.overlapsAnyDirectory(normalized, normalizedSelected)) {
           continue;
         }
         normalizedSelected.add(normalized);
@@ -319,34 +320,6 @@ You must return strict JSON only:
       return value;
     }
     return lines.sublist(1, lines.length - 1).join('\n').trim();
-  }
-
-  bool _hasPathOverlap(String path, List<String> selectedPaths) {
-    for (final selected in selectedPaths) {
-      if (_isSameOrUnderPath(path, selected) ||
-          _isSameOrUnderPath(selected, path)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  bool _isSameOrUnderPath(String path, String base) {
-    var normalizedPath = path.toLowerCase().replaceAll('\\', '/');
-    var normalizedBase = base.toLowerCase().replaceAll('\\', '/');
-    while (normalizedPath.contains('//')) {
-      normalizedPath = normalizedPath.replaceAll('//', '/');
-    }
-    while (normalizedBase.contains('//')) {
-      normalizedBase = normalizedBase.replaceAll('//', '/');
-    }
-    if (normalizedPath == normalizedBase) {
-      return true;
-    }
-    if (!normalizedBase.endsWith('/')) {
-      normalizedBase = '$normalizedBase/';
-    }
-    return normalizedPath.startsWith(normalizedBase);
   }
 }
 

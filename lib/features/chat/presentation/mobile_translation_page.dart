@@ -5,7 +5,6 @@ import '../domain/message.dart';
 import 'chat_provider.dart';
 import '../../settings/presentation/settings_provider.dart';
 import 'package:aurora/l10n/app_localizations.dart';
-import 'package:aurora/shared/utils/translation_prompt_utils.dart';
 import 'package:aurora/shared/widgets/aurora_dropdown.dart';
 import 'package:aurora/shared/widgets/aurora_notice.dart';
 import 'package:aurora/shared/widgets/aurora_selection.dart';
@@ -25,29 +24,12 @@ class _MobileTranslationPageState extends ConsumerState<MobileTranslationPage> {
   String _sourceLang = translationDefaultSourceLanguageCode;
   String _targetLang = translationDefaultTargetLanguageCode;
   bool _showComparison = translationDefaultShowComparison;
-  bool _hasRestored = false;
   final List<String> _sourceLanguages = translationSourceLanguageCodes;
   final List<String> _targetLanguages = translationTargetLanguageCodes;
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _tryRestore());
-  }
-
-  void _tryRestore() {
-    if (_hasRestored) return;
-    final chatState = ref.read(translationProvider);
-    if (chatState.messages.isNotEmpty) {
-      final lastUserMsg = chatState.messages.lastWhere((m) => m.isUser,
-          orElse: () => Message(
-              content: '', isUser: true, id: '', timestamp: DateTime.now()));
-      final sourceText =
-          TranslationPromptUtils.extractSourceText(lastUserMsg.content);
-      if (sourceText.isNotEmpty) {
-        _sourceController.text = sourceText;
-        _hasRestored = true;
-      }
-    }
+    restoreTranslationSource(ref, _sourceController);
   }
 
   @override
@@ -135,19 +117,6 @@ class _MobileTranslationPageState extends ConsumerState<MobileTranslationPage> {
 
   @override
   Widget build(BuildContext context) {
-    ref.listen<ChatState>(translationProvider, (prev, next) {
-      if (!_hasRestored && next.messages.isNotEmpty) {
-        final lastUserMsg = next.messages.lastWhere((m) => m.isUser,
-            orElse: () => Message(
-                content: '', isUser: true, id: '', timestamp: DateTime.now()));
-        final sourceText =
-            TranslationPromptUtils.extractSourceText(lastUserMsg.content);
-        if (sourceText.isNotEmpty) {
-          _sourceController.text = sourceText;
-          _hasRestored = true;
-        }
-      }
-    });
     final chatState = ref.watch(translationProvider);
     final settingsState = ref.watch(settingsProvider);
     final selectedChatModel = settingsState.activeProvider.selectedChatModel;

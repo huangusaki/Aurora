@@ -1,11 +1,9 @@
-import 'dart:io';
-import 'package:aurora/shared/utils/platform_utils.dart';
+import 'package:aurora/shared/utils/app_logger.dart';
 import 'package:fluent_ui/fluent_ui.dart' as fluent;
 import 'package:flutter/material.dart';
 import 'package:aurora/shared/riverpod_legacy.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:tray_manager/tray_manager.dart';
-import 'package:path/path.dart' as p;
 import 'package:aurora/l10n/app_localizations.dart';
 import 'package:aurora/features/settings/presentation/settings_content.dart';
 import 'package:aurora/features/settings/presentation/settings_provider.dart';
@@ -66,35 +64,16 @@ class _DesktopChatScreenState extends ConsumerState<DesktopChatScreen>
 
   Future<void> _initTray() async {
     try {
-      String? iconPath;
-      if (PlatformUtils.isWindows) {
-        final String exePath = Platform.resolvedExecutable;
-        final String exeDir = File(exePath).parent.path;
-        final List<String> possiblePaths = [
-          p.join(exeDir, 'data', 'flutter_assets', 'assets', 'icon',
-              'app_icon.ico'),
-          p.join(exeDir, 'assets', 'icon', 'app_icon.ico'),
-        ];
-        for (final path in possiblePaths) {
-          if (File(path).existsSync()) {
-            iconPath = path;
-            break;
-          }
-        }
-      }
-      iconPath ??= 'assets/icon/app_icon.ico';
-      await _trayManager.setIcon(iconPath);
+      await _trayManager.setIcon('assets/icon/app_icon.ico');
       await _trayManager.setToolTip('Aurora');
-
-      _updateTrayMenu();
-
+      await _updateTrayMenu();
       await _windowManager.setPreventClose(true);
     } catch (e) {
-      // 保持静默失败或在非调试模式下忽略
+      AppLogger.warn('TRAY', 'Failed to initialize tray: $e');
     }
   }
 
-  void _updateTrayMenu() {
+  Future<void> _updateTrayMenu() async {
     if (!mounted) return;
     final l10n = AppLocalizations.of(context);
     if (l10n == null) return;
@@ -111,7 +90,7 @@ class _DesktopChatScreenState extends ConsumerState<DesktopChatScreen>
         ),
       ],
     );
-    _trayManager.setContextMenu(menu);
+    await _trayManager.setContextMenu(menu);
   }
 
   @override

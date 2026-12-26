@@ -32,23 +32,10 @@ class PresetSelector extends SelectorOverlayScaffold {
       fontSize: 13,
       fontWeight: FontWeight.w500,
     );
-    ref.watch(chatStateUpdateTriggerProvider);
-    final settings = ref.watch(settingsProvider);
-    final presets = settings.presets;
-    final chatState = ref
-        .watch(chatSessionManagerProvider)
-        .getOrCreate(sessionId)
-        .currentState;
-    String? activePresetName = chatState.activePresetName;
-    if (activePresetName == null) {
-      final lastPresetId = settings.lastPresetId;
-      if (lastPresetId != null) {
-        final match = presets.where((p) => p.id == lastPresetId);
-        if (match.isNotEmpty) {
-          activePresetName = match.first.name;
-        }
-      }
-    }
+    final activePresetName = ref.watch(
+      chatSessionStateProvider(sessionId)
+          .select((state) => state?.activePresetName),
+    );
 
     return Container(
       constraints: const BoxConstraints(maxWidth: 160),
@@ -129,4 +116,3 @@ class PresetSelector extends SelectorOverlayScaffold {
     return items;
   }
 }
-

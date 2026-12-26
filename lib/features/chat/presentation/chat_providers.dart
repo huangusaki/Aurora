@@ -37,28 +37,41 @@ final collapsedHistorySessionIdsProvider =
 final isHistorySidebarVisibleProvider = StateProvider<bool>((ref) => true);
 final sessionSearchQueryProvider = StateProvider<String>((ref) => '');
 
-final chatStateUpdateTriggerProvider = StateProvider<int>((ref) => 0);
 final isSidebarExpandedProvider = StateProvider<bool>((ref) => false);
 final desktopActiveTabProvider = StateProvider<int>((ref) => 0);
 final chatSessionManagerProvider = Provider<ChatSessionManager>((ref) {
   final storage = ref.watch(chatStorageProvider);
-  final updateTrigger = ref.watch(chatStateUpdateTriggerProvider.notifier);
-  final manager = ChatSessionManager(ref, storage, updateTrigger);
+  final manager = ChatSessionManager(ref, storage);
   ref.onDispose(() => manager.disposeAll());
   return manager;
 });
 final historyChatProvider = Provider<ChatNotifier>((ref) {
-  final manager = ref.watch(chatSessionManagerProvider);
   final sessionId = ref.watch(selectedHistorySessionIdProvider);
-  ref.watch(chatStateUpdateTriggerProvider);
-  if (sessionId == null) {
-    return manager.getOrCreate('temp_empty');
-  }
-  return manager.getOrCreate(sessionId);
+  return ref.watch(chatSessionNotifierProvider(sessionId ?? 'temp_empty'));
 });
 final chatSessionNotifierProvider =
-    Provider.family<ChatNotifier, String>((ref, sessionId) {
+    Provider.autoDispose.family<ChatNotifier, String>((ref, sessionId) {
   final manager = ref.watch(chatSessionManagerProvider);
-  ref.watch(chatStateUpdateTriggerProvider);
-  return manager.getOrCreate(sessionId);
+  final notifier = manager.getOrCreate(sessionId);
+  manager._watchSessionEntry(sessionId, ref);
+  return notifier;
 });
+
+final chatSessionStateProvider = NotifierProvider.autoDispose
+    .family<_SessionState, ChatState?, String>(_SessionState.new);
+
+class _SessionState extends Notifier<ChatState?> {
+  _SessionState(this.sessionId);
+  final String sessionId;
+
+  @override
+  ChatState? build() {
+    final manager = ref.watch(chatSessionManagerProvider);
+    manager._watchSessionEntry(sessionId, ref);
+    final chat = manager._cache[sessionId];
+    if (chat == null) return null;
+    ref.onDispose(
+        chat.addListener((next) => state = next, fireImmediately: false));
+    return chat.currentState;
+  }
+}

@@ -544,11 +544,35 @@ class _SkillSettingsPageState extends ConsumerState<SkillSettingsPage> {
     final l10n = AppLocalizations.of(context)!;
     final isDesktop = PlatformUtils.isDesktop;
 
-    // Initial fetch of content
-    final content =
-        await ref.read(skillProvider.notifier).getSkillMarkdown(skill);
+    final notifier = ref.read(skillProvider.notifier);
+    final language = ref.read(settingsProvider).language;
+    late final String content;
+    try {
+      content = await notifier.getSkillMarkdown(skill);
+    } catch (_) {
+      if (context.mounted) showAuroraNotice(context, l10n.skillReadFailed);
+      return;
+    }
     if (!context.mounted) return;
     final controller = TextEditingController(text: content);
+
+    var saving = false;
+    Future<void> save(BuildContext dialogContext) async {
+      if (saving) return;
+      saving = true;
+      try {
+        await notifier.saveSkill(skill, controller.text, language: language);
+      } on FileSystemException {
+        saving = false;
+        if (dialogContext.mounted) {
+          showAuroraNotice(dialogContext, l10n.skillSaveFailed);
+        }
+        return;
+      }
+      if (!dialogContext.mounted) return;
+      Navigator.pop(dialogContext);
+      if (context.mounted) showAuroraNotice(context, l10n.saveSuccess);
+    }
 
     if (isDesktop) {
       await fluent.showDialog(
@@ -568,7 +592,7 @@ class _SkillSettingsPageState extends ConsumerState<SkillSettingsPage> {
             children: [
               Expanded(
                 child: fluent.InfoLabel(
-                  label: 'SKILL.md',
+                  label: File(skill.markdownPath).uri.pathSegments.last,
                   child: fluent.TextBox(
                     controller: controller,
                     maxLines: null,
@@ -590,21 +614,7 @@ class _SkillSettingsPageState extends ConsumerState<SkillSettingsPage> {
             ),
             fluent.FilledButton(
               child: Text(l10n.updateSkill),
-              onPressed: () async {
-                await ref
-                    .read(skillProvider.notifier)
-                    .saveSkill(skill, controller.text);
-                if (context.mounted) {
-                  Navigator.pop(context);
-                  fluent.displayInfoBar(
-                    context,
-                    builder: (context, close) => fluent.InfoBar(
-                      title: Text(l10n.saveSuccess),
-                      severity: fluent.InfoBarSeverity.success,
-                    ),
-                  );
-                }
-              },
+              onPressed: () => save(context),
             ),
           ],
         ),
@@ -651,19 +661,7 @@ class _SkillSettingsPageState extends ConsumerState<SkillSettingsPage> {
                       const SizedBox(width: 12),
                       Expanded(
                         child: FilledButton(
-                          onPressed: () async {
-                            await ref
-                                .read(skillProvider.notifier)
-                                .saveSkill(skill, controller.text);
-                            if (ctx.mounted) {
-                              Navigator.pop(ctx);
-                              showAuroraNotice(
-                                context,
-                                l10n.saveSuccess,
-                                icon: Icons.check_circle_outline_rounded,
-                              );
-                            }
-                          },
+                          onPressed: () => save(ctx),
                           child: Text(l10n.updateSkill),
                         ),
                       ),
@@ -787,4 +785,3 @@ class _SkillSettingsPageState extends ConsumerState<SkillSettingsPage> {
     }
   }
 }
-

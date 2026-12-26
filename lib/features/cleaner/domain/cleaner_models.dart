@@ -85,20 +85,6 @@ class CleanerAiContext {
   });
 }
 
-class CleanerAiProgress {
-  final int processedBatches;
-  final int totalBatches;
-  final int processedCandidates;
-  final int totalCandidates;
-
-  const CleanerAiProgress({
-    required this.processedBatches,
-    required this.totalBatches,
-    required this.processedCandidates,
-    required this.totalCandidates,
-  });
-}
-
 class CleanerScanOptions {
   final bool includeAppCache;
   final bool includeTemporary;

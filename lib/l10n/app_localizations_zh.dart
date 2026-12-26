@@ -9,6 +9,24 @@ class AppLocalizationsZh extends AppLocalizations {
   AppLocalizationsZh([String locale = 'zh']) : super(locale);
 
   @override
+  String get settingsSaveFailed => '设置保存失败，请重试。';
+
+  @override
+  String get invalidParamValue => '请输入符合所选类型的值。';
+
+  @override
+  String get skillReadFailed => '无法读取技能文件。';
+
+  @override
+  String get skillSaveFailed => '技能保存失败，编辑内容已保留。';
+
+  @override
+  String get novelLoadFailed => '无法打开写作项目。';
+
+  @override
+  String get novelSaveFailed => '最近的修改未能保存。';
+
+  @override
   String get appTitle => 'Aurora';
 
   @override
@@ -361,6 +379,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get agentSkills => '技能';
+
+  @override
+  String get mcpLoadFailed => '无法读取 MCP 设置，请检查配置文件后重试。';
+
+  @override
+  String get mcpSaveFailed => 'MCP 设置保存失败，请重试。';
 
   @override
   String get mcpTitle => 'MCP';

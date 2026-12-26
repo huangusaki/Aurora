@@ -3,6 +3,7 @@ import 'package:uuid/uuid.dart';
 
 import '../data/mcp_server_storage.dart';
 import '../domain/mcp_server_config.dart';
+import 'mcp_config_queue.dart';
 
 class McpServerState {
   final List<McpServerConfig> servers;
@@ -30,23 +31,22 @@ class McpServerState {
 
 class McpServerNotifier extends StateNotifier<McpServerState> {
   final McpServerStorage _storage = McpServerStorage();
-  bool _hasLoaded = false;
+  late final _queue = McpConfigQueue(_read);
 
   McpServerNotifier() : super(const McpServerState());
 
-  Future<void> load() async {
-    if (_hasLoaded) return;
-    _hasLoaded = true;
-    await refresh();
-  }
+  // Read failures are displayed in state. An edit still receives the error.
+  Future<void> load() => _queue.run().catchError((Object _) {});
+  Future<void> refresh() => _queue.run(refresh: true).catchError((Object _) {});
 
-  Future<void> refresh() async {
+  Future<void> _read() async {
     state = state.copyWith(isLoading: true, error: null);
     try {
       final servers = await _storage.loadServers();
       state = state.copyWith(servers: servers, isLoading: false, error: null);
     } catch (e) {
       state = state.copyWith(isLoading: false, error: e.toString());
+      rethrow;
     }
   }
 
@@ -76,37 +76,31 @@ class McpServerNotifier extends StateNotifier<McpServerState> {
       url: url,
       headers: headers,
     );
-    final next = [...state.servers, server];
-    state = state.copyWith(servers: next, error: null);
-    await _storage.saveServers(next);
+    await _edit((servers) => [...servers, server]);
   }
 
-  Future<void> updateServer(McpServerConfig server) async {
-    final next = state.servers
-        .map((s) => s.id == server.id ? server : s)
-        .toList(growable: false);
-    state = state.copyWith(servers: next, error: null);
-    await _storage.saveServers(next);
-  }
+  Future<void> updateServer(McpServerConfig server) => _edit(
+      (servers) => [for (final s in servers) s.id == server.id ? server : s]);
 
-  Future<void> deleteServer(String id) async {
-    final next =
-        state.servers.where((s) => s.id != id).toList(growable: false);
-    state = state.copyWith(servers: next, error: null);
-    await _storage.saveServers(next);
-  }
+  Future<void> deleteServer(String id) => _edit((servers) => [
+        for (final s in servers)
+          if (s.id != id) s
+      ]);
 
-  Future<void> toggleEnabled(String id, bool enabled) async {
-    final next = state.servers
-        .map((s) => s.id == id ? s.copyWith(enabled: enabled) : s)
-        .toList(growable: false);
-    state = state.copyWith(servers: next, error: null);
-    await _storage.saveServers(next);
-  }
+  Future<void> toggleEnabled(String id, bool enabled) => _edit((servers) => [
+        for (final s in servers) s.id == id ? s.copyWith(enabled: enabled) : s,
+      ]);
+
+  Future<void> _edit(
+          List<McpServerConfig> Function(List<McpServerConfig>) edit) =>
+      _queue.run(edit: () async {
+        final next = edit(state.servers);
+        await _storage.saveServers(next);
+        state = state.copyWith(servers: next);
+      });
 }
 
 final mcpServerProvider =
     StateNotifierProvider<McpServerNotifier, McpServerState>((ref) {
   return McpServerNotifier();
 });
-

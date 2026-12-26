@@ -2,8 +2,6 @@ import '../../features/settings/domain/provider_route_config.dart';
 import '../../features/settings/presentation/settings_provider.dart';
 import 'capability_route_resolver.dart';
 
-const String auroraTransportBaseUrlKey = '_aurora_transport_base_url';
-const String auroraTransportApiKeyKey = '_aurora_transport_api_key';
 const String auroraImageConfigKey = '_aurora_image_config';
 const String auroraImageConfigModeKey = 'mode';
 const String auroraImageConfigIncludeThoughtsKey = 'include_thoughts';

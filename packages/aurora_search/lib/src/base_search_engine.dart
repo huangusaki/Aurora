@@ -46,22 +46,14 @@ abstract class BaseSearchEngine<T extends SearchResult> {
     Map<String, String>? headers,
     dynamic data,
   }) async {
-    try {
-      final uri = Uri.parse(url);
-      final response = await httpClient.request(
-        method,
-        uri,
-        params: params,
-        headers: headers,
-        body: data,
-      );
-      if (response.statusCode == 200) {
-        return response.body;
-      }
-    } catch (e) {
-      rethrow;
-    }
-    return null;
+    final response = await httpClient.request(
+      method,
+      Uri.parse(url),
+      params: params,
+      headers: headers,
+      body: data,
+    );
+    return response.statusCode == 200 ? response.body : null;
   }
 
   Document extractTree(String htmlText) => html_parser.parse(htmlText);

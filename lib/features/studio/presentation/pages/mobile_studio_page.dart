@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:aurora/l10n/app_localizations.dart';
 import 'package:fluent_ui/fluent_ui.dart' as fluent;
 import 'mobile_novel_writing_page.dart';
+import '../novel/novel_storage_view.dart';
 import 'package:aurora/shared/widgets/aurora_page_route.dart';
 import 'capability_lab_page.dart';
 import 'mobile_storage_cleaning_page.dart';
@@ -76,9 +77,13 @@ class _MobileStudioPageState extends State<MobileStudioPage> {
                     Navigator.push(
                       context,
                       AuroraMobilePageRoute(
-                        builder: (context) => MobileNovelWritingPage(
-                          onBack: () => Navigator.pop(context),
-                        ),
+                        builder: (context) {
+                          void goBack() => Navigator.pop(context);
+                          return NovelStorageView(
+                            onBack: goBack,
+                            child: MobileNovelWritingPage(onBack: goBack),
+                          );
+                        },
                       ),
                     );
                   },

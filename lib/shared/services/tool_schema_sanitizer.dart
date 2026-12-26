@@ -5,67 +5,74 @@ class ToolSchemaSanitizer {
     List<Map<String, dynamic>>? tools,
     LlmTransportMode mode,
   ) {
-    if (tools == null) return null;
-    if (tools.isEmpty) return const [];
-
-    return tools.map((tool) {
-      final type = tool['type']?.toString();
-      if (type != 'function') {
-        return _sanitizeMapKeys(tool) as Map<String, dynamic>;
+    return tools?.map((tool) {
+      final function = tool['function'];
+      if (mode != LlmTransportMode.geminiNative ||
+          tool['type'] != 'function' ||
+          function is! Map) {
+        return _copyJson(tool) as Map<String, dynamic>;
       }
-
-      final fn = tool['function'];
-      if (fn is! Map) {
-        return _sanitizeMapKeys(tool) as Map<String, dynamic>;
-      }
-
-      final nextFn = Map<String, dynamic>.from(_sanitizeMapKeys(fn) as Map);
-      final rawParams = fn['parameters'];
-      if (rawParams is Map) {
-        nextFn['parameters'] = mode == LlmTransportMode.geminiNative
-            ? _sanitizeGeminiSchemaValue(rawParams)
-            : _sanitizeMapKeys(rawParams);
-      }
-
-      final next = Map<String, dynamic>.from(_sanitizeMapKeys(tool) as Map);
-      next['function'] = nextFn;
-      return next;
+      return {
+        for (final entry in tool.entries)
+          entry.key: entry.key != 'function'
+              ? _copyJson(entry.value)
+              : {
+                  for (final field in function.entries)
+                    field.key.toString(): field.key == 'parameters'
+                        ? _geminiSchema(field.value)
+                        : _copyJson(field.value),
+                },
+      };
     }).toList(growable: false);
   }
 
-  static dynamic _sanitizeGeminiSchemaValue(dynamic value) {
-    if (value is Map) {
-      final sanitized = <String, dynamic>{};
-      value.forEach((key, entryValue) {
-        final keyStr = key.toString();
-        // Gemini native Schema rejects JSON Schema metadata keys like "$schema".
-        if (keyStr.startsWith(r'$')) return;
-        sanitized[keyStr] = _sanitizeGeminiSchemaValue(entryValue);
-      });
-      return sanitized;
+  // Filter schema keywords only at schema nodes. Property names and literal
+  // values (such as examples and defaults) are supplied by the caller.
+  static dynamic _geminiSchema(dynamic schema) {
+    if (schema is! Map) return _copyJson(schema);
+    final result = <String, dynamic>{};
+    for (final field in schema.entries) {
+      final key = field.key.toString();
+      if (key.startsWith(r'$')) continue;
+      final value = field.value;
+      result[key] = switch (key) {
+        'properties' ||
+        'patternProperties' ||
+        'dependentSchemas' when value is Map =>
+          {
+            for (final e in value.entries)
+              e.key.toString(): _geminiSchema(e.value)
+          },
+        'anyOf' ||
+        'allOf' ||
+        'oneOf' ||
+        'prefixItems' ||
+        'items' when value is List =>
+          value.map(_geminiSchema).toList(),
+        'items' ||
+        'additionalProperties' ||
+        'contains' ||
+        'not' ||
+        'if' ||
+        'then' ||
+        'else' ||
+        'propertyNames' ||
+        'unevaluatedItems' ||
+        'unevaluatedProperties' =>
+          _geminiSchema(value),
+        _ => _copyJson(value),
+      };
     }
-
-    if (value is List) {
-      return value.map(_sanitizeGeminiSchemaValue).toList();
-    }
-
-    return value;
+    return result;
   }
 
-  static dynamic _sanitizeMapKeys(dynamic value) {
+  static dynamic _copyJson(dynamic value) {
     if (value is Map) {
-      final sanitized = <String, dynamic>{};
-      value.forEach((key, entryValue) {
-        sanitized[key.toString()] = _sanitizeMapKeys(entryValue);
-      });
-      return sanitized;
+      return {
+        for (final e in value.entries) e.key.toString(): _copyJson(e.value)
+      };
     }
-
-    if (value is List) {
-      return value.map(_sanitizeMapKeys).toList();
-    }
-
+    if (value is List) return value.map(_copyJson).toList();
     return value;
   }
 }
-

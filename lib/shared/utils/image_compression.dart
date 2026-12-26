@@ -3,78 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 import 'package:aurora/shared/utils/base64_utils.dart';
-
-bool _startsWithImageMagic(Uint8List bytes) {
-  if (bytes.isEmpty) return false;
-  if (bytes.length >= 8 &&
-      bytes[0] == 0x89 &&
-      bytes[1] == 0x50 &&
-      bytes[2] == 0x4E &&
-      bytes[3] == 0x47 &&
-      bytes[4] == 0x0D &&
-      bytes[5] == 0x0A &&
-      bytes[6] == 0x1A &&
-      bytes[7] == 0x0A) {
-    return true; // PNG
-  }
-  if (bytes.length >= 3 &&
-      bytes[0] == 0xFF &&
-      bytes[1] == 0xD8 &&
-      bytes[2] == 0xFF) {
-    return true; // JPEG
-  }
-  if (bytes.length >= 6 &&
-      bytes[0] == 0x47 &&
-      bytes[1] == 0x49 &&
-      bytes[2] == 0x46 &&
-      bytes[3] == 0x38 &&
-      (bytes[4] == 0x37 || bytes[4] == 0x39) &&
-      bytes[5] == 0x61) {
-    return true; // GIF
-  }
-  if (bytes.length >= 12 &&
-      bytes[0] == 0x52 &&
-      bytes[1] == 0x49 &&
-      bytes[2] == 0x46 &&
-      bytes[3] == 0x46 &&
-      bytes[8] == 0x57 &&
-      bytes[9] == 0x45 &&
-      bytes[10] == 0x42 &&
-      bytes[11] == 0x50) {
-    return true; // WEBP
-  }
-  if (bytes.length >= 2 && bytes[0] == 0x42 && bytes[1] == 0x4D) {
-    return true; // BMP
-  }
-  if (bytes.length >= 4 &&
-      ((bytes[0] == 0x49 &&
-              bytes[1] == 0x49 &&
-              bytes[2] == 0x2A &&
-              bytes[3] == 0x00) ||
-          (bytes[0] == 0x4D &&
-              bytes[1] == 0x4D &&
-              bytes[2] == 0x00 &&
-              bytes[3] == 0x2A))) {
-    return true; // TIFF
-  }
-  return false;
-}
-
-Uint8List? _tryDecodeDataUrlPrefix(String dataUrl,
-    {int maxPayloadChars = 256}) {
-  final commaIndex = dataUrl.indexOf(',');
-  if (commaIndex <= 0) return null;
-  final payload = dataUrl.substring(commaIndex + 1).trim();
-  if (payload.isEmpty) return null;
-  final sample = payload.length <= maxPayloadChars
-      ? payload
-      : payload.substring(0, maxPayloadChars);
-  try {
-    return decodeBase64Lenient(sample);
-  } catch (_) {
-    return null;
-  }
-}
+import 'package:aurora/shared/utils/image_format_utils.dart';
 
 bool isLikelyImageDataUrl(String dataUrl) {
   if (!dataUrl.startsWith('data:')) return false;
@@ -83,9 +12,9 @@ bool isLikelyImageDataUrl(String dataUrl) {
   final header = dataUrl.substring(0, commaIndex).toLowerCase();
   if (!header.startsWith('data:image/')) return false;
   if (!header.contains(';base64')) return false;
-  final prefixBytes = _tryDecodeDataUrlPrefix(dataUrl);
-  if (prefixBytes == null || prefixBytes.isEmpty) return false;
-  return _startsWithImageMagic(prefixBytes);
+  final payload = dataUrl.substring(commaIndex + 1).trim();
+  final prefix = tryDecodeBase64Prefix(payload, maxChars: 256);
+  return prefix != null && detectImageMimeType(prefix) != null;
 }
 
 /// Removes duplicates and drops malformed/chunked `data:image/*;base64,...` URLs.

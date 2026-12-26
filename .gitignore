@@ -62,3 +62,4 @@ app.*.map.json
 build_release.ps1
 
 check.md
+/docs/project.md

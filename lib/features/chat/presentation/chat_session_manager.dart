@@ -2,13 +2,13 @@ part of 'chat_provider.dart';
 
 class ChatSessionManager {
   final Map<String, ChatNotifier> _cache = {};
+  final _sessionChanges = StreamController<String>.broadcast(sync: true);
   final ChatStorage _storage;
   final Ref _ref;
-  final StateController<int> _updateTrigger;
-  ChatSessionManager(this._ref, this._storage, this._updateTrigger);
+  ChatSessionManager(this._ref, this._storage);
   ChatNotifier getOrCreate(String sessionId) {
     if (!_cache.containsKey(sessionId)) {
-      _cache[sessionId] = ChatNotifier(
+      final chat = ChatNotifier(
         ref: _ref,
         storage: _storage,
         sessionId: sessionId,
@@ -16,25 +16,22 @@ class ChatSessionManager {
           if (_cache.containsKey(sessionId)) {
             _cache[newId] = _cache.remove(sessionId)!;
           }
+          _sessionChanges.add(sessionId);
+          _sessionChanges.add(newId);
           // Restore missing navigation and session list refresh
           _ref.read(sessionsProvider.notifier).loadSessions();
           _ref.read(selectedHistorySessionIdProvider.notifier).state = newId;
         },
-        onStateChanged: () {
-          _updateTrigger.state++;
-        },
       );
+      _cache[sessionId] = chat;
+      _sessionChanges.add(sessionId);
     }
     return _cache[sessionId]!;
   }
 
   void resetSession(String sessionId) {
     _cache.remove(sessionId)?.dispose();
-    _updateTrigger.state++;
-  }
-
-  void disposeSession(String sessionId) {
-    resetSession(sessionId);
+    _sessionChanges.add(sessionId);
   }
 
   void disposeAll() {
@@ -42,9 +39,13 @@ class ChatSessionManager {
       notifier.dispose();
     }
     _cache.clear();
+    _sessionChanges.close();
   }
 
-  ChatState? getState(String sessionId) {
-    return _cache[sessionId]?.currentState;
+  void _watchSessionEntry(String sessionId, Ref ref) {
+    final subscription = _sessionChanges.stream
+        .where((changedId) => changedId == sessionId)
+        .listen((_) => ref.invalidateSelf());
+    ref.onDispose(subscription.cancel);
   }
 }

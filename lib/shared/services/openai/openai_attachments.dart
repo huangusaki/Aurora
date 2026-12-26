@@ -17,65 +17,6 @@ class _AttachmentBinaryPayload {
   });
 }
 
-Uint8List? _decodeImagePrefixBytes(
-  String payload, {
-  int maxPayloadChars = 512,
-}) {
-  if (payload.isEmpty) return null;
-  final sample = payload.length <= maxPayloadChars
-      ? payload
-      : payload.substring(0, maxPayloadChars);
-  try {
-    return decodeBase64Lenient(sample);
-  } catch (_) {
-    return null;
-  }
-}
-
-String? _detectImageMime(Uint8List bytes) {
-  if (bytes.length >= 8 &&
-      bytes[0] == 0x89 &&
-      bytes[1] == 0x50 &&
-      bytes[2] == 0x4E &&
-      bytes[3] == 0x47 &&
-      bytes[4] == 0x0D &&
-      bytes[5] == 0x0A &&
-      bytes[6] == 0x1A &&
-      bytes[7] == 0x0A) {
-    return 'image/png';
-  }
-  if (bytes.length >= 3 &&
-      bytes[0] == 0xFF &&
-      bytes[1] == 0xD8 &&
-      bytes[2] == 0xFF) {
-    return 'image/jpeg';
-  }
-  if (bytes.length >= 6 &&
-      bytes[0] == 0x47 &&
-      bytes[1] == 0x49 &&
-      bytes[2] == 0x46 &&
-      bytes[3] == 0x38 &&
-      (bytes[4] == 0x37 || bytes[4] == 0x39) &&
-      bytes[5] == 0x61) {
-    return 'image/gif';
-  }
-  if (bytes.length >= 12 &&
-      bytes[0] == 0x52 &&
-      bytes[1] == 0x49 &&
-      bytes[2] == 0x46 &&
-      bytes[3] == 0x46 &&
-      bytes[8] == 0x57 &&
-      bytes[9] == 0x45 &&
-      bytes[10] == 0x42 &&
-      bytes[11] == 0x50) {
-    return 'image/webp';
-  }
-  if (bytes.length >= 2 && bytes[0] == 0x42 && bytes[1] == 0x4D) {
-    return 'image/bmp';
-  }
-  return null;
-}
-
 _AttachmentBinaryPayload _normalizeAttachmentBinaryPayload({
   required String mimeType,
   required Uint8List bytes,
@@ -87,7 +28,7 @@ _AttachmentBinaryPayload _normalizeAttachmentBinaryPayload({
     );
   }
 
-  final detectedMime = _detectImageMime(bytes);
+  final detectedMime = detectImageMimeType(bytes);
   if (detectedMime != null &&
       _supportedVisionImageMimes.contains(detectedMime)) {
     return _AttachmentBinaryPayload(
@@ -133,9 +74,9 @@ String? _normalizeImageDataUrl(String url) {
 
   final payload = normalizeBase64Payload(rawPayload);
   if (_supportedVisionImageMimes.contains(declaredMime)) {
-    final prefixBytes = _decodeImagePrefixBytes(payload);
+    final prefixBytes = tryDecodeBase64Prefix(payload, maxChars: 512);
     if (prefixBytes != null && prefixBytes.isNotEmpty) {
-      final detectedMime = _detectImageMime(prefixBytes);
+      final detectedMime = detectImageMimeType(prefixBytes);
       if (detectedMime == null || detectedMime == declaredMime) {
         return 'data:$declaredMime;base64,$payload';
       }
@@ -147,7 +88,7 @@ String? _normalizeImageDataUrl(String url) {
 
   Uint8List bytes;
   try {
-    bytes = Uint8List.fromList(base64Decode(payload));
+    bytes = base64Decode(payload);
   } catch (_) {
     return null;
   }
@@ -335,83 +276,51 @@ List<Map<String, dynamic>> _applyGeminiImageEditFallback(
   return result;
 }
 
-Future<List<Map<String, dynamic>>> _compressImagesTask(
-    List<Map<String, dynamic>> apiMessages) async {
-  String? compressSingleImage(Uint8List bytes) {
-    try {
-      final image = img.decodeImage(bytes);
-      if (image == null) return null;
-      int targetWidth = image.width;
-      int targetHeight = image.height;
-      if (targetWidth > 1920 || targetHeight > 1080) {
-        final aspectRatio = targetWidth / targetHeight;
-        if (aspectRatio > 1920 / 1080) {
-          targetWidth = 1920;
-          targetHeight = (1920 / aspectRatio).round();
-        } else {
-          targetHeight = 1080;
-          targetWidth = (1080 * aspectRatio).round();
-        }
-      }
-      final resized =
-          (targetWidth != image.width || targetHeight != image.height)
-              ? img.copyResize(image, width: targetWidth, height: targetHeight)
-              : image;
-      final compressed = img.encodeJpg(resized, quality: 85);
-      return base64Encode(compressed);
-    } catch (e) {
-      return base64Encode(bytes);
-    }
-  }
+List<Map<String, dynamic>> _compressImagesTask(
+    List<Map<String, dynamic>> apiMessages) {
+  return apiMessages.map((message) {
+    final content = message['content'];
+    return {
+      ...message,
+      if (content is List) 'content': content.map(_compressImagePart).toList(),
+    };
+  }).toList();
+}
 
-  final List<Map<String, dynamic>> result = [];
-  for (final msg in apiMessages) {
-    final Map<String, dynamic> newMsg = Map.from(msg);
-    final content = newMsg['content'];
-    if (content is List) {
-      final List<dynamic> newContentList = [];
-      for (final item in content) {
-        if (item is Map && item['type'] == 'image_url') {
-          final imageUrl = item['image_url']?['url'];
-          if (imageUrl is String && imageUrl.startsWith('data:')) {
-            final commaIndex = imageUrl.indexOf(',');
-            if (commaIndex != -1) {
-              final header = imageUrl.substring(0, commaIndex);
-              final mimeType = header.split(':')[1].split(';')[0];
+dynamic _compressImagePart(dynamic item) {
+  if (item is! Map || item['type'] != 'image_url') return item;
+  final imageInfo = item['image_url'];
+  if (imageInfo is! Map) return item;
+  final url = imageInfo['url'];
+  if (url is! String || !url.startsWith('data:image/')) return item;
+  final commaIndex = url.indexOf(',');
+  if (commaIndex < 0) return item;
 
-              // Only attempt to compress if it's an image
-              if (mimeType.startsWith('image/')) {
-                try {
-                  final bytes =
-                      base64Decode(imageUrl.substring(commaIndex + 1));
-                  final compressed =
-                      compressSingleImage(Uint8List.fromList(bytes));
-                  if (compressed == null) {
-                    newContentList.add(item);
-                    continue;
-                  }
-                  newContentList.add({
-                    'type': 'image_url',
-                    'image_url': {
-                      'url': 'data:image/jpeg;base64,$compressed',
-                    },
-                    if (item.containsKey('thought_signature'))
-                      'thought_signature': item['thought_signature'],
-                  });
-                  continue;
-                } catch (e) {
-                  newContentList.add(item);
-                  continue;
-                }
-              }
-            }
-          }
-        }
-        newContentList.add(item);
+  try {
+    final bytes = base64Decode(url.substring(commaIndex + 1));
+    final image = img.decodeImage(bytes);
+    if (image == null) return item;
+    int targetWidth = image.width;
+    int targetHeight = image.height;
+    if (targetWidth > 1920 || targetHeight > 1080) {
+      final aspectRatio = targetWidth / targetHeight;
+      if (aspectRatio > 1920 / 1080) {
+        targetWidth = 1920;
+        targetHeight = (1920 / aspectRatio).round();
+      } else {
+        targetHeight = 1080;
+        targetWidth = (1080 * aspectRatio).round();
       }
-      newMsg['content'] = newContentList;
     }
-    result.add(newMsg);
+    final resized = (targetWidth != image.width || targetHeight != image.height)
+        ? img.copyResize(image, width: targetWidth, height: targetHeight)
+        : image;
+    final compressed = base64Encode(img.encodeJpg(resized, quality: 85));
+    return {
+      ...item,
+      'image_url': {...imageInfo, 'url': 'data:image/jpeg;base64,$compressed'},
+    };
+  } catch (_) {
+    return item;
   }
-  return result;
 }

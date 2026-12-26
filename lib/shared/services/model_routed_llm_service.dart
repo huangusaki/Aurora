@@ -72,76 +72,36 @@ class ModelRoutedLlmService implements LLMService {
       capability: ProviderCapability.chat,
       modelName: modelName,
     );
-    switch (route.preset) {
-      case ProtocolPreset.openaiResponses:
-        return _ResolvedDelegate(
-          mode: LlmTransportMode.openaiCompat,
-          getResponse: (messages,
-                  {tools, toolChoice, model, providerId, cancelToken}) =>
-              _responsesHandler.getResponse(
-            messages,
-            tools: tools,
-            toolChoice: toolChoice,
-            model: modelName,
-            provider: provider,
-            route: route,
-            cancelToken: cancelToken,
-          ),
-          streamResponse: (messages,
-                  {tools, toolChoice, model, providerId, cancelToken}) =>
-              _responsesHandler.streamResponse(
-            messages,
-            tools: tools,
-            toolChoice: toolChoice,
-            model: modelName,
-            provider: provider,
-            route: route,
-            cancelToken: cancelToken,
-          ),
-        );
-      case ProtocolPreset.anthropicMessages:
-        return _ResolvedDelegate(
-          mode: LlmTransportMode.openaiCompat,
-          getResponse: (messages,
-                  {tools, toolChoice, model, providerId, cancelToken}) =>
-              _anthropicHandler.getResponse(
-            messages,
-            tools: tools,
-            toolChoice: toolChoice,
-            model: modelName,
-            provider: provider,
-            route: route,
-            cancelToken: cancelToken,
-          ),
-          streamResponse: (messages,
-                  {tools, toolChoice, model, providerId, cancelToken}) =>
-              _anthropicHandler.streamResponse(
-            messages,
-            tools: tools,
-            toolChoice: toolChoice,
-            model: modelName,
-            provider: provider,
-            route: route,
-            cancelToken: cancelToken,
-          ),
-        );
-      case ProtocolPreset.geminiNativeGenerateContent:
-        return _delegateForGeminiNative();
-      case ProtocolPreset.openaiChatCompletions:
-      case ProtocolPreset.geminiOpenaiChatCompletions:
-      case ProtocolPreset.customJson:
-      case ProtocolPreset.customMultipart:
-      case ProtocolPreset.openaiModels:
-      case ProtocolPreset.anthropicModels:
-      case ProtocolPreset.geminiModels:
-      case ProtocolPreset.openaiEmbeddings:
-      case ProtocolPreset.geminiEmbedContent:
-      case ProtocolPreset.openaiImages:
-      case ProtocolPreset.openaiAudioSpeech:
-      case ProtocolPreset.openaiAudioTranscriptions:
-      case ProtocolPreset.openaiAudioTranslations:
-        return _delegateForOpenAiCompat();
-    }
+    final RoutedChatHandler? handler = switch (route.preset) {
+      ProtocolPreset.openaiResponses => _responsesHandler,
+      ProtocolPreset.anthropicMessages => _anthropicHandler,
+      ProtocolPreset.geminiNativeGenerateContent => _geminiNativeService,
+      _ => null,
+    };
+    if (handler == null) return _delegateForOpenAiCompat();
+    return _ResolvedDelegate(
+      mode: route.preset == ProtocolPreset.geminiNativeGenerateContent
+          ? LlmTransportMode.geminiNative
+          : LlmTransportMode.openaiCompat,
+      getResponse: (messages,
+              {tools, toolChoice, model, providerId, cancelToken}) =>
+          handler.getResponse(messages,
+              tools: tools,
+              toolChoice: toolChoice,
+              model: modelName,
+              provider: provider,
+              route: route,
+              cancelToken: cancelToken),
+      streamResponse: (messages,
+              {tools, toolChoice, model, providerId, cancelToken}) =>
+          handler.streamResponse(messages,
+              tools: tools,
+              toolChoice: toolChoice,
+              model: modelName,
+              provider: provider,
+              route: route,
+              cancelToken: cancelToken),
+    );
   }
 
   _ResolvedDelegate _delegateForOpenAiCompat() {
@@ -149,14 +109,6 @@ class ModelRoutedLlmService implements LLMService {
       mode: LlmTransportMode.openaiCompat,
       getResponse: _openAiCompatService.getResponse,
       streamResponse: _openAiCompatService.streamResponse,
-    );
-  }
-
-  _ResolvedDelegate _delegateForGeminiNative() {
-    return _ResolvedDelegate(
-      mode: LlmTransportMode.geminiNative,
-      getResponse: _geminiNativeService.getResponse,
-      streamResponse: _geminiNativeService.streamResponse,
     );
   }
 

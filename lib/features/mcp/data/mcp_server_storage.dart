@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:aurora/shared/utils/atomic_file.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -15,44 +16,36 @@ class McpServerStorage {
   }
 
   Future<List<McpServerConfig>> loadServers() async {
+    final file = await _configFile;
+    final String content;
     try {
-      final file = await _configFile;
-      if (!await file.exists()) return const [];
-
-      final content = await file.readAsString();
-      final decoded = jsonDecode(content);
-      if (decoded is! Map) return const [];
-
-      final map = decoded.map((k, v) => MapEntry('$k', v));
-      final version = int.tryParse(map['version']?.toString() ?? '') ?? 1;
-      final rawServers = map['servers'];
-      if (rawServers is! List) return const [];
-
-      final servers = <McpServerConfig>[];
-      for (final item in rawServers) {
-        if (item is Map) {
-          final cfg = McpServerConfig.fromJson(
-              item.map((k, v) => MapEntry('$k', v)));
-          if (cfg.id.trim().isEmpty) continue;
-
-          // v1 is stdio-only, so `command` is required. v2 adds http transport.
-          if (version <= 1 || cfg.transport == McpServerTransport.stdio) {
-            if (cfg.command.trim().isEmpty) continue;
-            servers.add(cfg.copyWith(transport: McpServerTransport.stdio));
-            continue;
-          }
-
-          if (cfg.transport == McpServerTransport.http) {
-            if (cfg.url.trim().isEmpty) continue;
-            servers.add(cfg);
-            continue;
-          }
-        }
-      }
-      return servers;
-    } catch (_) {
+      content = await file.readAsString();
+    } on PathNotFoundException {
       return const [];
     }
+    final decoded = jsonDecode(content);
+    if (decoded is! Map || decoded['servers'] is! List) {
+      throw const FormatException('Invalid MCP server list');
+    }
+    final version = int.tryParse(decoded['version']?.toString() ?? '1') ?? 1;
+    final servers = <McpServerConfig>[];
+    for (final item in decoded['servers'] as List) {
+      if (item is! Map<String, dynamic>) {
+        throw const FormatException('Invalid MCP server');
+      }
+      var config = McpServerConfig.fromJson(item);
+      if (version <= 1) {
+        config = config.copyWith(transport: McpServerTransport.stdio);
+      }
+      final address = config.transport == McpServerTransport.http
+          ? config.url
+          : config.command;
+      if (config.id.trim().isEmpty || address.trim().isEmpty) {
+        throw const FormatException('Invalid MCP server');
+      }
+      servers.add(config);
+    }
+    return servers;
   }
 
   Future<void> saveServers(List<McpServerConfig> servers) async {
@@ -62,33 +55,6 @@ class McpServerStorage {
     };
     final payload = const JsonEncoder.withIndent('  ').convert(data);
 
-    final file = await _configFile;
-    final dir = file.parent;
-    try {
-      if (!await dir.exists()) {
-        await dir.create(recursive: true);
-      }
-    } catch (_) {}
-
-    final tmpPath = p.join(dir.path, 'mcp_servers.json.tmp');
-    final tmp = File(tmpPath);
-
-    try {
-      await tmp.writeAsString(payload);
-      if (await file.exists()) {
-        try {
-          await file.delete();
-        } catch (_) {}
-      }
-      await tmp.rename(file.path);
-    } catch (_) {
-      // Fallback: best-effort direct write.
-      try {
-        await file.writeAsString(payload);
-      } catch (_) {}
-      try {
-        if (await tmp.exists()) await tmp.delete();
-      } catch (_) {}
-    }
+    await writeAtomicText(await _configFile, payload);
   }
 }

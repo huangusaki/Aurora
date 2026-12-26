@@ -35,6 +35,27 @@ abstract class RoutedChatHandler {
   });
 }
 
+// Responses finishes with a snapshot of all output. Keep only offsets, so
+// the terminal snapshot can supply a missing suffix without replaying deltas.
+class _ResponsesProgress {
+  final lengths = <(Object, String, int), int>{};
+  final toolSlots = <Object, int>{};
+  final sentCallIds = <Object>{};
+
+  void record(Object item, String field, int part, String delta) {
+    final key = (item, field, part);
+    lengths[key] = (lengths[key] ?? 0) + delta.length;
+  }
+
+  String remaining(Object item, String field, int part, String text) {
+    final sent = lengths[(item, field, part)] ?? 0;
+    return sent >= text.length ? '' : text.substring(sent);
+  }
+
+  int toolSlot(Object item) =>
+      toolSlots.putIfAbsent(item, () => toolSlots.length);
+}
+
 class OpenAiResponsesChatHandler implements RoutedChatHandler {
   OpenAiResponsesChatHandler({
     Dio? dio,
@@ -133,7 +154,7 @@ class OpenAiResponsesChatHandler implements RoutedChatHandler {
         .cast<List<int>>()
         .transform(utf8.decoder)
         .transform(const LineSplitter());
-    final toolArgBuffers = <String, StringBuffer>{};
+    final progress = _ResponsesProgress();
     await for (final rawLine in lines) {
       final line = rawLine.trim();
       if (line.isEmpty || !line.startsWith('data:')) continue;
@@ -146,33 +167,35 @@ class OpenAiResponsesChatHandler implements RoutedChatHandler {
       if (payload is! Map) continue;
       streamLog.recordSseEvent();
       final type = payload['type']?.toString();
-      if (type == 'response.output_text.delta') {
-        final delta = payload['delta']?.toString();
-        if (delta != null && delta.isNotEmpty) {
-          streamLog.recordEmission(content: delta);
-          yield LLMResponseChunk(content: delta);
-        }
-        continue;
-      }
-      if (type == 'response.reasoning.delta') {
-        final delta = payload['delta']?.toString();
-        if (delta != null && delta.isNotEmpty) {
-          streamLog.recordEmission(reasoning: delta);
-          yield LLMResponseChunk(reasoning: delta);
+      final outputIndex = payload['output_index'] as int? ?? 0;
+      final partIndex = payload['content_index'] as int? ?? 0;
+      if (type == 'response.output_text.delta' ||
+          type == 'response.reasoning.delta') {
+        final delta = payload['delta']?.toString() ?? '';
+        if (delta.isNotEmpty) {
+          final isText = type == 'response.output_text.delta';
+          progress.record(outputIndex, isText ? 'output_text' : 'reasoning',
+              partIndex, delta);
+          final chunk = isText
+              ? LLMResponseChunk(content: delta)
+              : LLMResponseChunk(reasoning: delta);
+          streamLog.recordEmission(
+              content: chunk.content, reasoning: chunk.reasoning);
+          yield chunk;
         }
         continue;
       }
       if (type == 'response.function_call_arguments.delta') {
-        final id = payload['item_id']?.toString() ?? 'tool_0';
+        final id = payload['item_id']?.toString();
+        final itemKey = id ?? outputIndex;
         final delta = payload['delta']?.toString() ?? '';
         if (delta.isNotEmpty) {
-          final buffer = toolArgBuffers.putIfAbsent(id, StringBuffer.new);
-          buffer.write(delta);
+          progress.record(itemKey, 'arguments', 0, delta);
           streamLog.recordEmission();
           yield LLMResponseChunk(
             toolCalls: [
               ToolCallChunk(
-                id: id,
+                index: progress.toolSlot(itemKey),
                 type: 'function',
                 arguments: delta,
               ),
@@ -185,11 +208,17 @@ class OpenAiResponsesChatHandler implements RoutedChatHandler {
         final item = payload['item'];
         if (item is Map && item['type']?.toString() == 'function_call') {
           final id = item['id']?.toString();
-          final name = item['name']?.toString();
+          final itemKey = id ?? outputIndex;
+          final callId = item['call_id']?.toString();
+          if (callId != null) progress.sentCallIds.add(itemKey);
+          final name = item['name']?.toString() ?? '';
+          progress.record(itemKey, 'name', 0, name);
+          streamLog.recordEmission();
           yield LLMResponseChunk(
             toolCalls: [
               ToolCallChunk(
-                id: id,
+                id: callId,
+                index: progress.toolSlot(itemKey),
                 type: 'function',
                 name: name,
               ),
@@ -201,23 +230,23 @@ class OpenAiResponsesChatHandler implements RoutedChatHandler {
       if (type == 'response.completed') {
         final responseData = payload['response'];
         if (responseData is Map) {
-          final usage = _usageFromResponsesPayload(responseData);
-          if (usage != null) {
-            streamLog.recordUsage(
-              usage: usage.usage,
-              promptTokens: usage.promptTokens,
-              completionTokens: usage.completionTokens,
-              reasoningTokens: usage.reasoningTokens,
-            );
-            yield usage;
-          }
-          final completed = _parseNonStreamingResponse(responseData);
-          if ((completed.images.isNotEmpty) ||
-              completed.finishReason != null ||
-              completed.toolCalls != null) {
-            yield completed;
-          }
+          final finalChunk =
+              _parseNonStreamingResponse(responseData, progress: progress);
+          streamLog.recordUsage(
+            usage: finalChunk.usage,
+            promptTokens: finalChunk.promptTokens,
+            completionTokens: finalChunk.completionTokens,
+            reasoningTokens: finalChunk.reasoningTokens,
+          );
+          streamLog.recordEmission(
+            content: finalChunk.content,
+            reasoning: finalChunk.reasoning,
+            imageCount: finalChunk.images.length,
+            finishReason: finalChunk.finishReason,
+          );
+          yield finalChunk;
         }
+        break;
       }
     }
     streamLog.logCompleted();
@@ -231,8 +260,29 @@ class OpenAiResponsesChatHandler implements RoutedChatHandler {
     required bool stream,
   }) {
     final input = <Map<String, dynamic>>[];
+    final callIds = <String>{};
     for (final message in messages) {
       final role = message.role.toLowerCase();
+      if (role == 'tool') {
+        final id = message.toolCallId;
+        if (id != null && callIds.contains(id)) {
+          input.add({
+            'type': 'function_call_output',
+            'call_id': id,
+            'output': message.content
+          });
+        } else {
+          // Built-in search can supply context without a preceding model call.
+          input.add({
+            'type': 'message',
+            'role': 'user',
+            'content': [
+              {'type': 'input_text', 'text': message.content},
+            ]
+          });
+        }
+        continue;
+      }
       final content = <Map<String, dynamic>>[];
       final text = message.content.trim();
       if (text.isNotEmpty) {
@@ -256,19 +306,20 @@ class OpenAiResponsesChatHandler implements RoutedChatHandler {
           'text': '[Attached File: $fileName]',
         });
       }
-      if (role == 'tool') {
-        content.add({
-          'type': 'input_text',
-          'text':
-              '[Tool Result ${message.toolCallId ?? ''}] ${message.content}',
-        });
+      if (content.isNotEmpty) {
+        input.add({'type': 'message', 'role': role, 'content': content});
       }
-      if (content.isEmpty) continue;
-      input.add({
-        'type': 'message',
-        'role': role == 'system' ? 'system' : role,
-        'content': content,
-      });
+      if (role == 'assistant') {
+        for (final call in message.toolCalls ?? const <ToolCall>[]) {
+          callIds.add(call.id);
+          input.add({
+            'type': 'function_call',
+            'call_id': call.id,
+            'name': call.name,
+            'arguments': call.arguments,
+          });
+        }
+      }
     }
     final requestData = <String, dynamic>{
       'model': model,
@@ -316,7 +367,8 @@ class OpenAiResponsesChatHandler implements RoutedChatHandler {
     return raw;
   }
 
-  LLMResponseChunk _parseNonStreamingResponse(dynamic payload) {
+  LLMResponseChunk _parseNonStreamingResponse(dynamic payload,
+      {_ResponsesProgress? progress}) {
     final normalized = _normalizePayload(payload);
     if (normalized is! Map) {
       throw AppException(
@@ -330,17 +382,22 @@ class OpenAiResponsesChatHandler implements RoutedChatHandler {
     final toolCalls = <ToolCallChunk>[];
     final output = normalized['output'];
     if (output is List) {
-      for (final item in output.whereType<Map>()) {
+      for (final (outputIndex, item) in output.indexed) {
+        if (item is! Map) continue;
         final type = item['type']?.toString();
         if (type == 'message') {
           final content = item['content'];
           if (content is List) {
-            for (final part in content.whereType<Map>()) {
+            for (final (partIndex, part) in content.indexed) {
+              if (part is! Map) continue;
               final partType = part['type']?.toString();
-              if (partType == 'output_text') {
-                contentBuffer.write(part['text']?.toString() ?? '');
-              } else if (partType == 'reasoning') {
-                reasoningBuffer.write(part['text']?.toString() ?? '');
+              if (partType == 'output_text' || partType == 'reasoning') {
+                final text = part['text']?.toString() ?? '';
+                final buffer =
+                    partType == 'output_text' ? contentBuffer : reasoningBuffer;
+                buffer.write(progress?.remaining(
+                        outputIndex, partType!, partIndex, text) ??
+                    text);
               } else if (partType == 'output_image' ||
                   partType == 'image_generation_call') {
                 final imageBase64 = part['result']?.toString();
@@ -354,14 +411,26 @@ class OpenAiResponsesChatHandler implements RoutedChatHandler {
             }
           }
         } else if (type == 'function_call') {
-          toolCalls.add(
-            ToolCallChunk(
-              id: item['id']?.toString(),
+          final id = item['id']?.toString();
+          final itemKey = id ?? outputIndex;
+          final callId = item['call_id']?.toString() ?? id;
+          final name = item['name']?.toString() ?? '';
+          final args = item['arguments']?.toString() ?? '';
+          final newName = progress?.remaining(itemKey, 'name', 0, name) ?? name;
+          final newArgs =
+              progress?.remaining(itemKey, 'arguments', 0, args) ?? args;
+          if (progress == null ||
+              newName.isNotEmpty ||
+              newArgs.isNotEmpty ||
+              (callId != null && !progress.sentCallIds.contains(itemKey))) {
+            toolCalls.add(ToolCallChunk(
+              id: callId,
+              index: progress?.toolSlot(itemKey),
               type: 'function',
-              name: item['name']?.toString(),
-              arguments: item['arguments']?.toString(),
-            ),
-          );
+              name: newName,
+              arguments: newArgs,
+            ));
+          }
         } else if (type == 'image_generation_call') {
           final imageBase64 = item['result']?.toString();
           final imageUrl = item['url']?.toString();

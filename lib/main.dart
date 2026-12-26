@@ -120,17 +120,15 @@ void main() async {
         if (PlatformUtils.isDesktop) {
           _bootLog('desktop initialization start');
           await windowManager.ensureInitialized();
-          WindowOptions windowOptions = const WindowOptions(
+          const windowOptions = WindowOptions(
             size: Size(1080, 640),
+            minimumSize: Size(1080, 640),
             center: true,
-            backgroundColor: null,
-            skipTaskbar: false,
             titleBarStyle: TitleBarStyle.hidden,
           );
           windowManager.waitUntilReadyToShow(windowOptions, () async {
             await windowManager.show();
             await windowManager.focus();
-            await windowManager.setMinimumSize(const Size(1080, 640));
           });
           if (PlatformUtils.isWindows) {
             WindowsInjector.instance.injectKeyData();
@@ -152,7 +150,9 @@ void main() async {
         _bootLog('storage initialization done');
 
         _bootLog('loading providers and settings');
-        final providerEntities = await storage.loadProviders();
+        final providerEntities = await storage.loadProviders(
+          defaults: ProviderConfig.defaultEntities,
+        );
         final appSettings = await storage.loadAppSettings();
         final rawThemeMode = appSettings?.themeMode ?? 'system';
         final rawUseCustomTheme = appSettings?.useCustomTheme ?? false;
@@ -381,21 +381,22 @@ class MyApp extends ConsumerWidget {
       );
     }
 
-    bool hasCustomBackground(WidgetRef ref) {
-      final settings = ref.watch(settingsProvider);
-      final resolved = resolveThemeBackgroundState(
-        themeMode: settings.themeMode,
-        useCustomTheme: settings.useCustomTheme,
-        backgroundImagePath: settings.backgroundImagePath,
-      );
-      return (resolved.useCustomTheme || resolved.themeMode == 'custom') &&
-          resolved.backgroundImagePath != null &&
-          resolved.backgroundImagePath!.isNotEmpty;
-    }
+    final (themeMode, useCustomTheme, backgroundImagePath) = ref.watch(
+      settingsProvider.select(
+        (s) => (s.themeMode, s.useCustomTheme, s.backgroundImagePath),
+      ),
+    );
+    final hasCustomBg = (useCustomTheme || themeMode == 'custom') &&
+        resolveThemeBackgroundState(
+              themeMode: themeMode,
+              useCustomTheme: useCustomTheme,
+              backgroundImagePath: backgroundImagePath,
+            ).backgroundImagePath !=
+            null;
 
     fluent.Color getBackgroundColor(
-        String color, fluent.Brightness brightness, bool hasCustomBackground) {
-      if (hasCustomBackground) {
+        String color, fluent.Brightness brightness) {
+      if (hasCustomBg) {
         return customBackgroundSurface(brightness, alpha: 0.55, mix: 0.22);
       }
       if (brightness == fluent.Brightness.dark) {
@@ -441,20 +442,14 @@ class MyApp extends ConsumerWidget {
             return const fluent.Color(0xFF2B2B2B);
         }
       } else {
-        if (hasCustomBackground) return fluent.Colors.transparent;
         return fluent.Colors.white;
       }
     }
 
     fluent.Color getNavBackgroundColor(
         String color, fluent.Brightness brightness) {
-      final hasCustomBg = hasCustomBackground(ref);
-      if (hasCustomBg) {
-        return customBackgroundSurface(brightness, alpha: 0.55, mix: 0.22);
-      }
-
-      if (brightness == fluent.Brightness.dark) {
-        return getBackgroundColor(color, brightness, hasCustomBg);
+      if (hasCustomBg || brightness == fluent.Brightness.dark) {
+        return getBackgroundColor(color, brightness);
       } else {
         // Light mode nav background
         switch (color) {
@@ -480,20 +475,11 @@ class MyApp extends ConsumerWidget {
       }
     }
 
-    fluent.ThemeMode fluentMode;
-    final settingsForMode = ref.watch(settingsProvider);
-    if (settingsForMode.themeMode == 'light') {
-      fluentMode = fluent.ThemeMode.light;
-    } else if (settingsForMode.themeMode == 'dark') {
-      fluentMode = fluent.ThemeMode.dark;
-    } else if (settingsForMode.themeMode == 'custom') {
-      fluentMode = fluent.ThemeMode.dark;
-    } else if (hasCustomBackground(ref) && settingsForMode.useCustomTheme) {
-      // Keep compatibility for custom-theme mode while allowing explicit light mode.
-      fluentMode = fluent.ThemeMode.dark;
-    } else {
-      fluentMode = fluent.ThemeMode.system;
-    }
+    final fluentMode = switch (themeMode) {
+      'light' => fluent.ThemeMode.light,
+      'dark' || 'custom' => fluent.ThemeMode.dark,
+      _ => hasCustomBg ? fluent.ThemeMode.dark : fluent.ThemeMode.system,
+    };
     final locale = language == 'en' ? const Locale('en') : const Locale('zh');
     final String? fontFamily =
         PlatformUtils.isWindows ? 'Microsoft YaHei' : null;
@@ -514,9 +500,9 @@ class MyApp extends ConsumerWidget {
         fontFamily: fontFamily,
         accentColor: accentColorVal,
         brightness: fluent.Brightness.light,
-        scaffoldBackgroundColor: getBackgroundColor(backgroundColorStr,
-            fluent.Brightness.light, hasCustomBackground(ref)),
-        cardColor: hasCustomBackground(ref)
+        scaffoldBackgroundColor:
+            getBackgroundColor(backgroundColorStr, fluent.Brightness.light),
+        cardColor: hasCustomBg
             ? customBackgroundSurface(fluent.Brightness.light,
                 alpha: 0.65, mix: 0.28)
             : fluent.Colors.white,
@@ -526,7 +512,6 @@ class MyApp extends ConsumerWidget {
         ),
       ),
       builder: (context, child) {
-        final hasCustomBg = hasCustomBackground(ref);
         return GlobalBackground(
           child: Builder(builder: (context) {
             final fluentTheme = fluent.FluentTheme.of(context);
@@ -631,9 +616,9 @@ class MyApp extends ConsumerWidget {
         fontFamily: fontFamily,
         accentColor: accentColorVal,
         brightness: fluent.Brightness.dark,
-        scaffoldBackgroundColor: getBackgroundColor(backgroundColorStr,
-            fluent.Brightness.dark, hasCustomBackground(ref)),
-        cardColor: hasCustomBackground(ref)
+        scaffoldBackgroundColor:
+            getBackgroundColor(backgroundColorStr, fluent.Brightness.dark),
+        cardColor: hasCustomBg
             ? customBackgroundSurface(fluent.Brightness.dark,
                 alpha: 0.65, mix: 0.28)
             : const Color(0xFF2D2D2D),

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:aurora/l10n/app_localizations.dart';
 import 'package:aurora/shared/riverpod_legacy.dart';
@@ -8,7 +7,6 @@ import 'package:file_selector/file_selector.dart';
 import 'package:fluent_ui/fluent_ui.dart' as fluent;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:super_clipboard/super_clipboard.dart';
 
 import '../../chat_provider.dart';
 import '../../../domain/chat_message_transformers.dart';
@@ -17,6 +15,7 @@ import '../../../domain/message_transformer.dart';
 import '../../../domain/ui_message.dart';
 import '../../../../settings/presentation/settings_provider.dart';
 import 'attachment_aware_paste_action.dart';
+import 'chat_clipboard.dart';
 import 'chat_attachment_pill.dart';
 import 'chat_message_assembler.dart';
 import 'chat_message_avatar.dart';
@@ -110,219 +109,12 @@ class MessageBubbleState extends ConsumerState<MessageBubble>
     if (_isPasting) return false;
     _isPasting = true;
     try {
-      final clipboard = SystemClipboard.instance;
-      if (clipboard == null) return false;
-
-      const maxAttempts = 10;
-      for (int attempt = 0; attempt < maxAttempts; attempt += 1) {
-        ClipboardReader reader;
-        try {
-          reader = await clipboard.read();
-        } catch (e) {
-          if (attempt == maxAttempts - 1) {
-            debugPrint('Failed to read clipboard: $e');
-            return false;
-          }
-          await Future.delayed(const Duration(milliseconds: 200));
-          continue;
-        }
-
-        bool handled = false;
-        try {
-          handled = await _processReader(reader);
-        } catch (e) {
-          debugPrint('Failed to process clipboard: $e');
-        }
-        if (handled) return true;
-        if (attempt < maxAttempts - 1) {
-          await Future.delayed(const Duration(milliseconds: 200));
-        }
-      }
-      return false;
+      return await pasteChatClipboard(context, _editController, (path) {
+        if (!_newAttachments.contains(path)) setState(() => _newAttachments.add(path));
+      });
     } finally {
       _isPasting = false;
     }
-  }
-
-  Future<bool> _pastePlainTextFromClipboard() async {
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    final text = data?.text;
-    if (text == null || text.isEmpty) {
-      return false;
-    }
-
-    final selection = _editController.selection;
-    final currentText = _editController.text;
-    late final String newText;
-    late final int newSelectionIndex;
-
-    if (selection.isValid && selection.start >= 0) {
-      newText = currentText.replaceRange(selection.start, selection.end, text);
-      newSelectionIndex = selection.start + text.length;
-    } else {
-      newText = currentText + text;
-      newSelectionIndex = newText.length;
-    }
-
-    _editController.value = TextEditingValue(
-      text: newText,
-      selection: TextSelection.collapsed(offset: newSelectionIndex),
-    );
-    return true;
-  }
-
-  Future<String?> _saveClipboardFileAsAttachment(
-    ClipboardReader reader,
-    FileFormat format,
-    String extension,
-  ) async {
-    final completer = Completer<String?>();
-    reader.getFile(format, (file) async {
-      try {
-        final attachDir = await getAttachmentsDir();
-        final path =
-            '${attachDir.path}${Platform.pathSeparator}paste_${DateTime.now().millisecondsSinceEpoch}.$extension';
-        final stream = file.getStream();
-        final bytes = <int>[];
-        await for (final chunk in stream) {
-          bytes.addAll(chunk);
-        }
-        if (bytes.isEmpty) {
-          completer.complete(null);
-          return;
-        }
-        await File(path).writeAsBytes(bytes);
-        completer.complete(path);
-      } catch (_) {
-        completer.complete(null);
-      }
-    });
-
-    try {
-      return await completer.future.timeout(const Duration(seconds: 2));
-    } catch (_) {
-      return null;
-    }
-  }
-
-  Future<bool> _processReader(ClipboardReader reader) async {
-    if (reader.canProvide(Formats.png)) {
-      final imagePath =
-          await _saveClipboardFileAsAttachment(reader, Formats.png, 'png');
-      if (imagePath != null && mounted) {
-        if (!_newAttachments.contains(imagePath)) {
-          setState(() => _newAttachments.add(imagePath));
-        }
-        return true;
-      }
-    }
-    if (reader.canProvide(Formats.jpeg)) {
-      final imagePath =
-          await _saveClipboardFileAsAttachment(reader, Formats.jpeg, 'jpg');
-      if (imagePath != null && mounted) {
-        if (!_newAttachments.contains(imagePath)) {
-          setState(() => _newAttachments.add(imagePath));
-        }
-        return true;
-      }
-    }
-    if (reader.canProvide(Formats.gif)) {
-      final imagePath =
-          await _saveClipboardFileAsAttachment(reader, Formats.gif, 'gif');
-      if (imagePath != null && mounted) {
-        if (!_newAttachments.contains(imagePath)) {
-          setState(() => _newAttachments.add(imagePath));
-        }
-        return true;
-      }
-    }
-    if (reader.canProvide(Formats.webp)) {
-      final imagePath =
-          await _saveClipboardFileAsAttachment(reader, Formats.webp, 'webp');
-      if (imagePath != null && mounted) {
-        if (!_newAttachments.contains(imagePath)) {
-          setState(() => _newAttachments.add(imagePath));
-        }
-        return true;
-      }
-    }
-    if (reader.canProvide(Formats.bmp)) {
-      final imagePath =
-          await _saveClipboardFileAsAttachment(reader, Formats.bmp, 'bmp');
-      if (imagePath != null && mounted) {
-        if (!_newAttachments.contains(imagePath)) {
-          setState(() => _newAttachments.add(imagePath));
-        }
-        return true;
-      }
-    }
-    if (reader.canProvide(Formats.tiff)) {
-      final imagePath =
-          await _saveClipboardFileAsAttachment(reader, Formats.tiff, 'tiff');
-      if (imagePath != null && mounted) {
-        if (!_newAttachments.contains(imagePath)) {
-          setState(() => _newAttachments.add(imagePath));
-        }
-        return true;
-      }
-    }
-    if (reader.canProvide(Formats.fileUri)) {
-      final uri = await reader.readValue(Formats.fileUri);
-      if (uri != null) {
-        final path = uri.toFilePath();
-        final ext = path.split('.').last.toLowerCase();
-        if (['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'tif', 'tiff']
-            .contains(ext)) {
-          if (!_newAttachments.contains(path) && mounted) {
-            setState(() => _newAttachments.add(path));
-          }
-          return true;
-        }
-      }
-    }
-    if (reader.canProvide(Formats.htmlText)) {
-      try {
-        final html = await reader.readValue(Formats.htmlText);
-        if (html != null) {
-          final match = RegExp(r'<img[^>]+src="([^"]+)"', caseSensitive: false)
-              .firstMatch(html);
-          if (match != null) {
-            final src = match.group(1) ?? '';
-            if (src.startsWith('file:///')) {
-              final filePath = Uri.parse(src).toFilePath();
-              if (File(filePath).existsSync()) {
-                if (!_newAttachments.contains(filePath) && mounted) {
-                  setState(() => _newAttachments.add(filePath));
-                }
-                return true;
-              }
-            }
-          }
-        }
-      } catch (e) {
-        debugPrint('Error parsing HTML clipboard: $e');
-      }
-    }
-    if (reader.canProvide(Formats.plainText)) {
-      final text = await reader.readValue(Formats.plainText);
-      if (text != null && text.isNotEmpty) {
-        final selection = _editController.selection;
-        final currentText = _editController.text;
-        if (selection.isValid) {
-          final newText =
-              currentText.replaceRange(selection.start, selection.end, text);
-          _editController.value = TextEditingValue(
-            text: newText,
-            selection:
-                TextSelection.collapsed(offset: selection.start + text.length),
-          );
-        } else {
-          _editController.text += text;
-        }
-        return true;
-      }
-    }
-    return false;
   }
 
   void _handleAction(String action) async {
@@ -487,7 +279,7 @@ class MessageBubbleState extends ConsumerState<MessageBubble>
                 ref.read(historyChatProvider).regenerateResponse(message.id);
               },
               onCustomPaste: _handlePaste,
-              onFallbackPaste: _pastePlainTextFromClipboard,
+              onFallbackPaste: () => pasteChatPlainText(context, _editController),
             )
           : ChatMessageContentRenderer(
               blocks: renderData.blocks,

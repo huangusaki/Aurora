@@ -119,6 +119,7 @@ class _MobileMcpSettingsPageState extends ConsumerState<MobileMcpSettingsPage> {
 
     bool enabled = server?.enabled ?? true;
     bool runInShell = server?.runInShell ?? false;
+    bool saving = false;
 
     await AuroraBottomSheet.show(
       context: context,
@@ -273,86 +274,90 @@ class _MobileMcpSettingsPageState extends ConsumerState<MobileMcpSettingsPage> {
                     const SizedBox(width: 12),
                     Expanded(
                       child: FilledButton(
-                        onPressed: () async {
-                          final name = nameController.text.trim();
-                          final command = commandController.text.trim();
-                          final url = urlController.text.trim();
+                        onPressed: saving
+                            ? null
+                            : () async {
+                                final name = nameController.text.trim();
+                                final command = commandController.text.trim();
+                                final url = urlController.text.trim();
 
-                          if (name.isEmpty) {
-                            showAuroraNotice(
-                              context,
-                              l10n.mcpValidationErrorName,
-                              icon: AuroraIcons.error,
-                            );
-                            return;
-                          }
-                          if (isHttp) {
-                            if (url.isEmpty) {
-                              showAuroraNotice(
-                                context,
-                                l10n.mcpValidationErrorUrl,
-                                icon: AuroraIcons.error,
-                              );
-                              return;
-                            }
-                          } else {
-                            if (command.isEmpty) {
-                              showAuroraNotice(
-                                context,
-                                l10n.mcpValidationErrorCommand,
-                                icon: AuroraIcons.error,
-                              );
-                              return;
-                            }
-                          }
+                                if (name.isEmpty) {
+                                  showAuroraNotice(
+                                    context,
+                                    l10n.mcpValidationErrorName,
+                                    icon: AuroraIcons.error,
+                                  );
+                                  return;
+                                }
+                                if (isHttp) {
+                                  if (url.isEmpty) {
+                                    showAuroraNotice(
+                                      context,
+                                      l10n.mcpValidationErrorUrl,
+                                      icon: AuroraIcons.error,
+                                    );
+                                    return;
+                                  }
+                                } else {
+                                  if (command.isEmpty) {
+                                    showAuroraNotice(
+                                      context,
+                                      l10n.mcpValidationErrorCommand,
+                                      icon: AuroraIcons.error,
+                                    );
+                                    return;
+                                  }
+                                }
 
-                          final args = parseMcpLineList(argsController.text);
-                          final cwd = cwdController.text.trim().isEmpty
-                              ? null
-                              : cwdController.text.trim();
-                          final env = parseMcpKeyValueLines(envController.text);
-                          final headers =
-                              parseMcpKeyValueLines(headersController.text);
+                                final args =
+                                    parseMcpLineList(argsController.text);
+                                final cwd = cwdController.text.trim().isEmpty
+                                    ? null
+                                    : cwdController.text.trim();
+                                final env =
+                                    parseMcpKeyValueLines(envController.text);
+                                final headers = parseMcpKeyValueLines(
+                                    headersController.text);
 
-                          if (server == null) {
-                            await ref
-                                .read(mcpServerProvider.notifier)
-                                .addServer(
-                                  name: name,
-                                  transport: transport,
-                                  command: isHttp ? '' : command,
-                                  args: isHttp ? const [] : args,
-                                  cwd: isHttp ? null : cwd,
-                                  env: isHttp ? const {} : env,
-                                  url: isHttp ? url : '',
-                                  headers: isHttp ? headers : const {},
-                                  enabled: enabled,
-                                  runInShell: isHttp ? false : runInShell,
-                                );
-                          } else {
-                            await ref
-                                .read(mcpServerProvider.notifier)
-                                .updateServer(
-                                  server.copyWith(
-                                    name: name,
-                                    transport: transport,
-                                    command: isHttp ? '' : command,
-                                    args: isHttp ? const [] : args,
-                                    cwd: isHttp ? null : cwd,
-                                    env: isHttp ? const {} : env,
-                                    url: isHttp ? url : '',
-                                    headers: isHttp ? headers : const {},
-                                    enabled: enabled,
-                                    runInShell: isHttp ? false : runInShell,
-                                  ),
-                                );
-                          }
-
-                          if (!context.mounted) return;
-                          Navigator.pop(ctx);
-                          showAuroraNotice(context, l10n.saveSuccess,
-                              icon: AuroraIcons.success);
-                        },
+                                setState(() => saving = true);
+                                final notifier =
+                                    ref.read(mcpServerProvider.notifier);
+                                final edit = server == null
+                                    ? notifier.addServer(
+                                        name: name,
+                                        transport: transport,
+                                        command: isHttp ? '' : command,
+                                        args: isHttp ? const [] : args,
+                                        cwd: isHttp ? null : cwd,
+                                        env: isHttp ? const {} : env,
+                                        url: isHttp ? url : '',
+                                        headers: isHttp ? headers : const {},
+                                        enabled: enabled,
+                                        runInShell: isHttp ? false : runInShell,
+                                      )
+                                    : notifier.updateServer(
+                                        server.copyWith(
+                                          name: name,
+                                          transport: transport,
+                                          command: isHttp ? '' : command,
+                                          args: isHttp ? const [] : args,
+                                          cwd: isHttp ? null : cwd,
+                                          env: isHttp ? const {} : env,
+                                          url: isHttp ? url : '',
+                                          headers: isHttp ? headers : const {},
+                                          enabled: enabled,
+                                          runInShell:
+                                              isHttp ? false : runInShell,
+                                        ),
+                                      );
+                                final saved = await reportMcpEdit(ctx, edit);
+                                if (!ctx.mounted) return;
+                                setState(() => saving = false);
+                                if (!saved || !context.mounted) return;
+                                Navigator.pop(ctx);
+                                showAuroraNotice(context, l10n.saveSuccess,
+                                    icon: AuroraIcons.success);
+                              },
                         child: Text(l10n.save),
                       ),
                     ),
@@ -551,7 +556,7 @@ class _MobileMcpSettingsPageState extends ConsumerState<MobileMcpSettingsPage> {
     if (serverState.isLoading) {
       body = const Center(child: CircularProgressIndicator());
     } else if (serverState.error != null) {
-      body = Center(child: Text('${l10n.error}: ${serverState.error}'));
+      body = Center(child: Text(l10n.mcpLoadFailed));
     } else if (serverState.servers.isEmpty) {
       body = Center(
         child: Column(
@@ -600,9 +605,11 @@ class _MobileMcpSettingsPageState extends ConsumerState<MobileMcpSettingsPage> {
                     ),
                     Switch.adaptive(
                       value: server.enabled,
-                      onChanged: (v) => ref
-                          .read(mcpServerProvider.notifier)
-                          .toggleEnabled(server.id, v),
+                      onChanged: (v) => reportMcpEdit(
+                          context,
+                          ref
+                              .read(mcpServerProvider.notifier)
+                              .toggleEnabled(server.id, v)),
                     ),
                   ],
                 ),

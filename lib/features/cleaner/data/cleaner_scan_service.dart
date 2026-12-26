@@ -418,7 +418,7 @@ class CleanerScanService implements CleanerScanner {
 
     void trySelectPath(String rawPath, {String? fallbackSource}) {
       final normalized = p.normalize(rawPath);
-      if (_hasPathOverlap(normalized, selectedPaths)) {
+      if (CleanerPathPolicyPack.overlapsAnyDirectory(normalized, selectedPaths)) {
         return;
       }
       if (_isPathExcluded(normalized, policy) || !_isPathAllowed(normalized, policy)) {
@@ -547,7 +547,7 @@ class CleanerScanService implements CleanerScanner {
     for (final profile in sorted) {
       if (shouldStop()) break;
       final normalized = p.normalize(profile.path);
-      if (_hasPathOverlap(normalized, selected)) {
+      if (CleanerPathPolicyPack.overlapsAnyDirectory(normalized, selected)) {
         continue;
       }
       selected.add(normalized);
@@ -752,33 +752,6 @@ class CleanerScanService implements CleanerScanner {
     return score;
   }
 
-  bool _hasPathOverlap(String path, List<String> selectedPaths) {
-    for (final selected in selectedPaths) {
-      if (_isSameOrUnderPath(path, selected) ||
-          _isSameOrUnderPath(selected, path)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  bool _isSameOrUnderPath(String path, String base) {
-    var normalizedPath = path.toLowerCase().replaceAll('\\', '/');
-    var normalizedBase = base.toLowerCase().replaceAll('\\', '/');
-    while (normalizedPath.contains('//')) {
-      normalizedPath = normalizedPath.replaceAll('//', '/');
-    }
-    while (normalizedBase.contains('//')) {
-      normalizedBase = normalizedBase.replaceAll('//', '/');
-    }
-    if (normalizedPath == normalizedBase) {
-      return true;
-    }
-    if (!normalizedBase.endsWith('/')) {
-      normalizedBase = '$normalizedBase/';
-    }
-    return normalizedPath.startsWith(normalizedBase);
-  }
 
   bool _isProtectedPath(String path, _ResolvedPathPolicy policy) {
     return CleanerPathPolicyPack.matchesAnyPrefix(

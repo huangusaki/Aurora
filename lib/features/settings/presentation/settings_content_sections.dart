@@ -374,7 +374,7 @@ extension _SettingsContentSections on _SettingsContentState {
                               context: context,
                               barrierDismissible: false,
                               builder: (context) =>
-                                  GlobalConfigDialog(provider: viewingProvider),
+                                  ProviderConfigDialog(provider: viewingProvider),
                             );
                           },
                         ),
@@ -1891,7 +1891,7 @@ extension _SettingsContentSections on _SettingsContentState {
         context: context,
         barrierDismissible: false,
         builder: (context) {
-          return ModelConfigDialog(
+          return ProviderConfigDialog(
             provider: provider,
             modelName: modelName,
           );

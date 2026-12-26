@@ -2,6 +2,7 @@ import 'package:aurora/shared/riverpod_legacy.dart';
 import 'package:fluent_ui/fluent_ui.dart';
 import 'package:aurora/l10n/app_localizations.dart';
 import 'novel/novel_writing_page.dart';
+import 'novel/novel_storage_view.dart';
 import 'package:aurora/shared/theme/aurora_icons.dart';
 import '../../settings/presentation/settings_provider.dart';
 import 'pages/capability_lab_page.dart';
@@ -21,12 +22,10 @@ class _StudioContentState extends ConsumerState<StudioContent> {
   @override
   Widget build(BuildContext context) {
     if (_viewIndex == 1) {
-      return NovelWritingPage(
-        onBack: () {
-          setState(() {
-            _viewIndex = 0;
-          });
-        },
+      void goBack() => setState(() => _viewIndex = 0);
+      return NovelStorageView(
+        onBack: goBack,
+        child: NovelWritingPage(onBack: goBack),
       );
     }
     if (_viewIndex == 2) {
@@ -225,4 +224,3 @@ class _StudioContentState extends ConsumerState<StudioContent> {
     );
   }
 }
-

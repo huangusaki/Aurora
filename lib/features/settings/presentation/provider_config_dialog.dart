@@ -5,169 +5,119 @@ import 'package:fluent_ui/fluent_ui.dart';
 import 'package:aurora/shared/riverpod_legacy.dart';
 import 'package:aurora/l10n/app_localizations.dart';
 import 'package:aurora/shared/widgets/aurora_dropdown.dart';
+import 'package:aurora/shared/services/llm_transport_mode.dart';
+import 'package:aurora/shared/services/model_capability_registry.dart';
+import 'gemini_native_tools_fields.dart';
 import 'settings_config_draft.dart';
 import 'settings_provider.dart';
 
-class GlobalConfigDialog extends ConsumerStatefulWidget {
+class ProviderConfigDialog extends ConsumerStatefulWidget {
   final ProviderConfig provider;
+  final String? modelName;
 
-  const GlobalConfigDialog({super.key, required this.provider});
+  const ProviderConfigDialog(
+      {super.key, required this.provider, this.modelName});
 
   @override
-  ConsumerState<GlobalConfigDialog> createState() => _GlobalConfigDialogState();
+  ConsumerState<ProviderConfigDialog> createState() =>
+      _ProviderConfigDialogState();
 }
 
-class _GlobalConfigDialogState extends ConsumerState<GlobalConfigDialog> {
-  late SettingsConfigDraft _draft;
+class _ProviderConfigDialogState extends ConsumerState<ProviderConfigDialog> {
+  late final SettingsConfigDraft _draft;
+  late GeminiNativeToolsConfig _nativeTools;
   late List<String> _globalExcludeModels;
-  final FocusNode _thinkingBudgetFocusNode = FocusNode();
-  final FocusNode _temperatureFocusNode = FocusNode();
-  final FocusNode _maxTokensFocusNode = FocusNode();
-  final FocusNode _contextLengthFocusNode = FocusNode();
   bool _isDirty = false;
   Future<bool>? _pendingCommit;
+  bool _saveFailed = false;
 
   @override
   void initState() {
     super.initState();
-    _loadSettings();
-    _attachCommitOnBlur(_thinkingBudgetFocusNode);
-    _attachCommitOnBlur(_temperatureFocusNode);
-    _attachCommitOnBlur(_maxTokensFocusNode);
-    _attachCommitOnBlur(_contextLengthFocusNode);
-  }
-
-  void _loadSettings() {
-    _draft = SettingsConfigDraft.fromSettings(widget.provider.globalSettings);
-    _globalExcludeModels =
-        List<String>.from(widget.provider.globalExcludeModels);
-    _isDirty = false;
-  }
-
-  void _attachCommitOnBlur(FocusNode focusNode) {
-    focusNode.addListener(() {
-      if (!focusNode.hasFocus) {
-        unawaited(_commitDraftIfNeeded());
-      }
-    });
+    final provider = widget.provider;
+    final modelName = widget.modelName;
+    final settings = modelName == null
+        ? provider.globalSettings
+        : provider.modelSettings[modelName] ?? {};
+    _draft = SettingsConfigDraft.fromSettings(settings);
+    _nativeTools = resolveGeminiNativeToolsFromSettings(settings);
+    _globalExcludeModels = provider.globalExcludeModels;
   }
 
   @override
   void dispose() {
-    _thinkingBudgetFocusNode.dispose();
-    _temperatureFocusNode.dispose();
-    _maxTokensFocusNode.dispose();
-    _contextLengthFocusNode.dispose();
     _draft.dispose();
     super.dispose();
   }
 
-  void _updateDraft({
-    bool? thinkingEnabled,
-    String? thinkingMode,
-    Map<String, dynamic>? customParams,
-    List<String>? globalExcludeModels,
-  }) {
+  void _change(VoidCallback edit) {
     setState(() {
-      if (thinkingEnabled != null) {
-        _draft.thinkingEnabled = thinkingEnabled;
-      }
-      if (thinkingMode != null) {
-        _draft.thinkingMode = thinkingMode;
-      }
-      if (globalExcludeModels != null) {
-        _globalExcludeModels = globalExcludeModels;
-      }
-      if (thinkingEnabled != null ||
-          thinkingMode != null ||
-          customParams != null) {
-        _draft.buildSettings(customParams: customParams);
-      }
+      edit();
       _isDirty = true;
     });
   }
 
-  void _updateExcludeModels(List<String> newModels) {
-    _updateDraft(globalExcludeModels: newModels);
-  }
-
-  void _markDirty() {
-    if (_isDirty) {
-      return;
-    }
-    setState(() {
-      _isDirty = true;
-    });
-  }
-
-  Future<bool> _commitDraftIfNeeded() {
-    final pendingCommit = _pendingCommit;
-    if (pendingCommit != null) {
-      return pendingCommit;
-    }
-    if (!_isDirty) {
-      return Future.value(true);
-    }
-
-    final future = _commitDraft();
-    _pendingCommit = future;
-    future.whenComplete(() {
-      if (identical(_pendingCommit, future)) {
+  Future<bool> _commitDraftIfNeeded() =>
+      _pendingCommit ??= _flushDraft().whenComplete(() {
         _pendingCommit = null;
-      }
-    });
-    return future;
-  }
+      });
 
-  Future<bool> _commitDraft() async {
-    final liveProvider = ref.read(settingsProvider).providers.firstWhere(
-          (item) => item.id == widget.provider.id,
-          orElse: () => widget.provider,
-        );
-    final newSettings = _draft.buildSettings();
-    final hasSettingsChange =
-        jsonEncode(newSettings) != jsonEncode(liveProvider.globalSettings);
-    final hasExcludeModelsChange = jsonEncode(_globalExcludeModels) !=
-        jsonEncode(liveProvider.globalExcludeModels);
-
-    if (!hasSettingsChange && !hasExcludeModelsChange) {
-      if (mounted && _isDirty) {
-        setState(() {
-          _isDirty = false;
-        });
-      }
-      return true;
-    }
-
+  Future<bool> _flushDraft() async {
     try {
-      await ref.read(settingsProvider.notifier).updateProvider(
+      while (mounted && _isDirty) {
+        _isDirty = false;
+        final settings = _draft.buildSettings();
+        final notifier = ref.read(settingsProvider.notifier);
+        final modelName = widget.modelName;
+        if (modelName == null) {
+          await notifier.updateProvider(
             id: widget.provider.id,
-            globalSettings: newSettings,
+            globalSettings: settings,
             globalExcludeModels: _globalExcludeModels,
           );
-      if (mounted) {
-        setState(() {
-          _isDirty = false;
-        });
+        } else {
+          await notifier.updateModelSettings(
+            providerId: widget.provider.id,
+            modelName: modelName,
+            settings: withGeminiNativeTools(settings, _nativeTools),
+          );
+        }
       }
+      if (mounted && _saveFailed) setState(() => _saveFailed = false);
       return true;
-    } catch (_) {
+    } catch (error) {
+      debugPrint('Could not save provider settings: $error');
+      _isDirty = true;
+      if (mounted) setState(() => _saveFailed = true);
       return false;
     }
   }
 
-  void _scheduleCommitIfNeeded() {
-    if (!_isDirty) {
-      return;
-    }
-    unawaited(_commitDraftIfNeeded());
-  }
-
   Future<void> _saveAndClose() async {
     final saved = await _commitDraftIfNeeded();
-    if (saved && mounted) {
+    if (saved && mounted && ModalRoute.of(context)?.isCurrent == true) {
       Navigator.pop(context);
     }
+  }
+
+  Widget _numberField(
+      String label, String hint, TextEditingController controller) {
+    return InfoLabel(
+      label: label,
+      child: Focus(
+        canRequestFocus: false,
+        onFocusChange: (focused) {
+          if (!focused) unawaited(_commitDraftIfNeeded());
+        },
+        child: TextBox(
+          controller: controller,
+          placeholder: hint,
+          onChanged: (_) => _isDirty = true,
+          onSubmitted: (_) => unawaited(_commitDraftIfNeeded()),
+          onTapOutside: (_) => unawaited(_commitDraftIfNeeded()),
+        ),
+      ),
+    );
   }
 
   Widget _buildSectionCard({
@@ -175,7 +125,7 @@ class _GlobalConfigDialogState extends ConsumerState<GlobalConfigDialog> {
     String? subtitle,
     required IconData icon,
     Widget? headerAction,
-    required Widget? child,
+    Widget? child,
   }) {
     final theme = FluentTheme.of(context);
     return Card(
@@ -217,8 +167,7 @@ class _GlobalConfigDialogState extends ConsumerState<GlobalConfigDialog> {
     );
   }
 
-  Widget _buildParamItem(String key, dynamic value,
-      Map<String, dynamic> currentParams, FluentThemeData theme) {
+  Widget _buildParamItem(String key, dynamic value, FluentThemeData theme) {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -255,49 +204,29 @@ class _GlobalConfigDialogState extends ConsumerState<GlobalConfigDialog> {
           ),
           IconButton(
             icon: const Icon(AuroraIcons.edit, size: 14),
-            onPressed: () => _editParam(key, value, currentParams),
+            onPressed: () => _editParam(key, value),
           ),
           IconButton(
             icon: Icon(AuroraIcons.delete,
                 size: 14, color: Colors.red.withValues(alpha: 0.8)),
-            onPressed: () => _removeParam(key, currentParams),
+            onPressed: () => _change(
+                () => _draft.customParams = _draft.customParams..remove(key)),
           ),
         ],
       ),
     );
   }
 
-  void _addParam(Map<String, dynamic> currentParams) async {
-    final result = await showDialog<MapEntry<String, dynamic>>(
-      context: context,
-      builder: (context) => const _AddParamDialog(),
-    );
-    if (result != null) {
-      final newParams = Map<String, dynamic>.from(currentParams);
-      newParams[result.key] = result.value;
-      _updateDraft(customParams: newParams);
-    }
-  }
-
-  void _editParam(
-      String key, dynamic value, Map<String, dynamic> currentParams) async {
-    final result = await showDialog<MapEntry<String, dynamic>>(
+  Future<void> _editParam([String? key, dynamic value]) async {
+    final entry = await showDialog<MapEntry<String, dynamic>>(
       context: context,
       builder: (context) =>
           _AddParamDialog(initialKey: key, initialValue: value),
     );
-    if (result != null) {
-      final newParams = Map<String, dynamic>.from(currentParams);
-      newParams.remove(key);
-      newParams[result.key] = result.value;
-      _updateDraft(customParams: newParams);
-    }
-  }
-
-  void _removeParam(String key, Map<String, dynamic> currentParams) {
-    final newParams = Map<String, dynamic>.from(currentParams);
-    newParams.remove(key);
-    _updateDraft(customParams: newParams);
+    if (entry == null || !mounted) return;
+    final params = _draft.customParams..remove(key);
+    params[entry.key] = entry.value;
+    _change(() => _draft.customParams = params);
   }
 
   @override
@@ -305,84 +234,105 @@ class _GlobalConfigDialogState extends ConsumerState<GlobalConfigDialog> {
     final l10n = AppLocalizations.of(context)!;
     final theme = FluentTheme.of(context);
 
-    // Extract custom settings (exclude internal _aurora_ keys)
+    final modelName = widget.modelName;
     final customParams = _draft.customParams;
 
     return ContentDialog(
       constraints: const BoxConstraints(maxWidth: 600, maxHeight: 800),
-      title: Text('${l10n.globalConfig} - ${widget.provider.name}'),
+      title:
+          Text('${modelName ?? l10n.globalConfig} - ${widget.provider.name}'),
       content: SingleChildScrollView(
         child: Column(
           children: [
-            // Exclude Models Card
-            _buildSectionCard(
-              title: l10n.excludedModels,
-              subtitle: l10n.excludedModelsHint,
-              icon: AuroraIcons.blocked,
-              headerAction: null,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const SizedBox(height: 16),
-                  AutoSuggestBox<String>(
-                    placeholder: l10n.enterModelNameHint,
-                    items: widget.provider.models
-                        .map((e) => AutoSuggestBoxItem(value: e, label: e))
-                        .toList(),
-                    onSelected: (item) {
-                      if (item.value != null &&
-                          !_globalExcludeModels.contains(item.value!)) {
-                        _updateExcludeModels(
-                            [..._globalExcludeModels, item.value!]);
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  if (_globalExcludeModels.isNotEmpty)
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: _globalExcludeModels.map((model) {
-                        return Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: Colors.red.withValues(alpha: 0.1),
-                            borderRadius: BorderRadius.circular(4),
-                            border: Border.all(
-                                color: Colors.red.withValues(alpha: 0.3)),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(model),
-                              const SizedBox(width: 4),
-                              IconButton(
-                                icon: Icon(AuroraIcons.close,
-                                    size: 10, color: Colors.red),
-                                onPressed: () {
-                                  _updateExcludeModels(_globalExcludeModels
-                                      .where((e) => e != model)
-                                      .toList());
-                                },
-                              ),
-                            ],
-                          ),
-                        );
-                      }).toList(),
+            if (_saveFailed)
+              InfoBar(
+                  title: Text(l10n.settingsSaveFailed),
+                  severity: InfoBarSeverity.error),
+            if (modelName == null) ...[
+              _buildSectionCard(
+                title: l10n.excludedModels,
+                subtitle: l10n.excludedModelsHint,
+                icon: AuroraIcons.blocked,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SizedBox(height: 16),
+                    AutoSuggestBox<String>(
+                      placeholder: l10n.enterModelNameHint,
+                      items: widget.provider.models
+                          .map((e) => AutoSuggestBoxItem(value: e, label: e))
+                          .toList(),
+                      onSelected: (item) {
+                        if (item.value != null &&
+                            !_globalExcludeModels.contains(item.value!)) {
+                          _change(() => _globalExcludeModels = [
+                                ..._globalExcludeModels,
+                                item.value!
+                              ]);
+                        }
+                      },
                     ),
-                ],
+                    const SizedBox(height: 12),
+                    if (_globalExcludeModels.isNotEmpty)
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: _globalExcludeModels.map((model) {
+                          return Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: Colors.red.withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(
+                                  color: Colors.red.withValues(alpha: 0.3)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(model),
+                                const SizedBox(width: 4),
+                                IconButton(
+                                  icon: Icon(AuroraIcons.close,
+                                      size: 10, color: Colors.red),
+                                  onPressed: () {
+                                    _change(() => _globalExcludeModels =
+                                        _globalExcludeModels
+                                            .where((e) => e != model)
+                                            .toList());
+                                  },
+                                ),
+                              ],
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(height: 16),
+              const SizedBox(height: 16),
+            ] else if (widget.provider.providerFamily ==
+                ProviderModelFamily.geminiNative) ...[
+              _buildSectionCard(
+                title: l10n.geminiNativeTools,
+                subtitle: l10n.geminiNativeToolsSubtitle,
+                icon: AuroraIcons.skills,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 16),
+                  child: GeminiNativeToolsFields(
+                      value: _nativeTools,
+                      onChanged: (v) => _change(() => _nativeTools = v)),
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
 
-            // Thinking Configuration Card
             _buildSectionCard(
               title: l10n.thinkingConfig,
               icon: AuroraIcons.lightbulb,
               headerAction: ToggleSwitch(
                 checked: _draft.thinkingEnabled,
-                onChanged: (v) => _updateDraft(thinkingEnabled: v),
+                onChanged: (v) => _change(() => _draft.thinkingEnabled = v),
               ),
               child: _draft.thinkingEnabled
                   ? Column(
@@ -391,17 +341,10 @@ class _GlobalConfigDialogState extends ConsumerState<GlobalConfigDialog> {
                         const SizedBox(height: 16),
                         const Divider(),
                         const SizedBox(height: 16),
-                        InfoLabel(
-                          label: l10n.thinkingBudget,
-                          child: TextBox(
-                            placeholder: l10n.thinkingBudgetHint,
-                            controller: _draft.thinkingBudgetController,
-                            focusNode: _thinkingBudgetFocusNode,
-                            onChanged: (_) => _markDirty(),
-                            onSubmitted: (_) => _scheduleCommitIfNeeded(),
-                            onTapOutside: (_) => _scheduleCommitIfNeeded(),
-                          ),
-                        ),
+                        _numberField(
+                            l10n.thinkingBudget,
+                            l10n.thinkingBudgetHint,
+                            _draft.thinkingBudgetController),
                         const SizedBox(height: 12),
                         InfoLabel(
                           label: l10n.transmissionMode,
@@ -423,7 +366,7 @@ class _GlobalConfigDialogState extends ConsumerState<GlobalConfigDialog> {
                             ],
                             onChanged: (v) {
                               if (v != null) {
-                                _updateDraft(thinkingMode: v);
+                                _change(() => _draft.thinkingMode = v);
                               }
                             },
                           ),
@@ -439,46 +382,18 @@ class _GlobalConfigDialogState extends ConsumerState<GlobalConfigDialog> {
             _buildSectionCard(
               title: l10n.generationConfig,
               icon: AuroraIcons.settings,
-              headerAction: null,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const SizedBox(height: 16),
-                  InfoLabel(
-                    label: l10n.temperature,
-                    child: TextBox(
-                      placeholder: l10n.temperatureHint,
-                      controller: _draft.temperatureController,
-                      focusNode: _temperatureFocusNode,
-                      onChanged: (_) => _markDirty(),
-                      onSubmitted: (_) => _scheduleCommitIfNeeded(),
-                      onTapOutside: (_) => _scheduleCommitIfNeeded(),
-                    ),
-                  ),
+                  _numberField(l10n.temperature, l10n.temperatureHint,
+                      _draft.temperatureController),
                   const SizedBox(height: 12),
-                  InfoLabel(
-                    label: l10n.maxTokens,
-                    child: TextBox(
-                      placeholder: l10n.maxTokensHint,
-                      controller: _draft.maxTokensController,
-                      focusNode: _maxTokensFocusNode,
-                      onChanged: (_) => _markDirty(),
-                      onSubmitted: (_) => _scheduleCommitIfNeeded(),
-                      onTapOutside: (_) => _scheduleCommitIfNeeded(),
-                    ),
-                  ),
+                  _numberField(l10n.maxTokens, l10n.maxTokensHint,
+                      _draft.maxTokensController),
                   const SizedBox(height: 12),
-                  InfoLabel(
-                    label: l10n.contextLength,
-                    child: TextBox(
-                      placeholder: l10n.contextLengthHint,
-                      controller: _draft.contextLengthController,
-                      focusNode: _contextLengthFocusNode,
-                      onChanged: (_) => _markDirty(),
-                      onSubmitted: (_) => _scheduleCommitIfNeeded(),
-                      onTapOutside: (_) => _scheduleCommitIfNeeded(),
-                    ),
-                  ),
+                  _numberField(l10n.contextLength, l10n.contextLengthHint,
+                      _draft.contextLengthController),
                 ],
               ),
             ),
@@ -488,10 +403,11 @@ class _GlobalConfigDialogState extends ConsumerState<GlobalConfigDialog> {
             // Custom Parameters Card
             _buildSectionCard(
               title: l10n.customParams,
+              subtitle: modelName == null ? null : l10n.paramsHigherPriority,
               icon: AuroraIcons.edit,
               headerAction: IconButton(
                 icon: const Icon(AuroraIcons.add),
-                onPressed: () => _addParam(customParams),
+                onPressed: () => _editParam(),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -509,8 +425,7 @@ class _GlobalConfigDialogState extends ConsumerState<GlobalConfigDialog> {
                     ...customParams.entries.map((e) {
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 8.0),
-                        child: _buildParamItem(
-                            e.key, e.value, customParams, theme),
+                        child: _buildParamItem(e.key, e.value, theme),
                       );
                     }),
                 ],
@@ -544,6 +459,7 @@ class _AddParamDialog extends StatefulWidget {
 class _AddParamDialogState extends State<_AddParamDialog> {
   final _keyController = TextEditingController();
   final _valueController = TextEditingController();
+  bool _invalidValue = false;
   SettingsParamValueType _type = SettingsParamValueType.string;
 
   @override
@@ -551,8 +467,6 @@ class _AddParamDialogState extends State<_AddParamDialog> {
     super.initState();
     if (widget.initialKey != null) {
       _keyController.text = widget.initialKey!;
-    }
-    if (widget.initialValue != null) {
       _type = detectSettingsParamValueType(widget.initialValue);
       if (_type == SettingsParamValueType.json) {
         _valueController.text = jsonEncode(widget.initialValue);
@@ -617,9 +531,13 @@ class _AddParamDialogState extends State<_AddParamDialog> {
               placeholder: _type == SettingsParamValueType.json
                   ? '{"key": "value"}'
                   : l10n.paramValue,
+              onChanged: (_) {
+                if (_invalidValue) setState(() => _invalidValue = false);
+              },
               maxLines: _type == SettingsParamValueType.json ? 3 : 1,
             ),
           ),
+          if (_invalidValue) Text(l10n.invalidParamValue),
         ],
       ),
       actions: [
@@ -635,8 +553,8 @@ class _AddParamDialogState extends State<_AddParamDialog> {
               final value =
                   parseSettingsParamValue(_type, _valueController.text);
               Navigator.pop(context, MapEntry(key, value));
-            } catch (_) {
-              return;
+            } on FormatException {
+              setState(() => _invalidValue = true);
             }
           },
           child: Text(isEditing ? l10n.save : l10n.add),

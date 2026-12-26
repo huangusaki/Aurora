@@ -128,32 +128,34 @@ $lines
     required SettingsState settings,
   }) async {
     if (!assistant.enableMemory || assistant.id.isEmpty) return;
-    final now = DateTime.now();
-    final jobs = await _isar.assistantMemoryJobEntitys
-        .filter()
-        .assistantIdEqualTo(assistant.id)
-        .sortByCreatedAt()
-        .findAll();
-
-    AssistantMemoryJobEntity? candidate;
-    for (final job in jobs) {
-      if (job.status == 'succeeded') continue;
-      final lockExpired =
-          job.lockedUntil == null || job.lockedUntil!.isBefore(now);
-      final retryDue =
-          job.nextRetryAt == null || !job.nextRetryAt!.isAfter(now);
-      if (lockExpired && retryDue) {
-        candidate = job;
-        break;
+    final claimed = await _isar.writeTxn(() async {
+      final now = DateTime.now();
+      final jobs = await _isar.assistantMemoryJobEntitys
+          .where()
+          .assistantIdEqualTo(assistant.id)
+          .filter()
+          .not()
+          .statusEqualTo('succeeded')
+          .sortByCreatedAt()
+          .findAll();
+      if (jobs.any((job) => job.lockedUntil?.isAfter(now) == true)) {
+        return null;
       }
+      final job = jobs
+          .where((job) => job.nextRetryAt?.isAfter(now) != true)
+          .firstOrNull;
+      if (job == null) return null;
+      job.status = 'running';
+      job.attemptCount++;
+      job.lockedUntil = now.add(const Duration(minutes: 2));
+      job.updatedAt = now;
+      await _isar.assistantMemoryJobEntitys.put(job);
+      return job;
+    });
+    if (claimed != null) {
+      await _runSingleJob(
+          assistant: assistant, settings: settings, lockedJob: claimed);
     }
-    if (candidate == null) return;
-
-    await _runSingleJob(
-      assistant: assistant,
-      settings: settings,
-      jobId: candidate.jobId,
-    );
   }
 
   Future<bool> _shouldQueueConsolidation({
@@ -205,26 +207,23 @@ $lines
     if (buffered.isEmpty) return;
 
     final endMessageId = buffered.last.id;
-    final jobs = await _isar.assistantMemoryJobEntitys
-        .filter()
-        .assistantIdEqualTo(assistantId)
-        .findAll();
-    final hasActiveJob = jobs.any(
-        (job) => job.status != 'succeeded' && job.endMessageId >= endMessageId);
-    if (hasActiveJob) return;
-
-    final job = AssistantMemoryJobEntity()
-      ..jobId = const Uuid().v4()
-      ..assistantId = assistantId
-      ..startMessageId = state.consolidatedUntilMessageId + 1
-      ..endMessageId = endMessageId
-      ..status = 'pending'
-      ..attemptCount = 0
-      ..createdAt = DateTime.now()
-      ..updatedAt = DateTime.now()
-      ..nextRetryAt = DateTime.now();
-
     await _isar.writeTxn(() async {
+      final currentState = await _getOrCreateState(assistantId);
+      if (currentState.consolidatedUntilMessageId >= endMessageId) return;
+      final existing = await _isar.assistantMemoryJobEntitys
+          .where()
+          .assistantIdEqualTo(assistantId)
+          .filter()
+          .not()
+          .statusEqualTo('succeeded')
+          .endMessageIdGreaterThan(endMessageId, include: true)
+          .findFirst();
+      if (existing != null) return;
+      final job = AssistantMemoryJobEntity()
+        ..jobId = const Uuid().v4()
+        ..assistantId = assistantId
+        ..startMessageId = currentState.consolidatedUntilMessageId + 1
+        ..endMessageId = endMessageId;
       await _isar.assistantMemoryJobEntitys.put(job);
     });
   }
@@ -232,34 +231,8 @@ $lines
   Future<void> _runSingleJob({
     required Assistant assistant,
     required SettingsState settings,
-    required String jobId,
+    required AssistantMemoryJobEntity lockedJob,
   }) async {
-    AssistantMemoryJobEntity? job = await _isar.assistantMemoryJobEntitys
-        .filter()
-        .jobIdEqualTo(jobId)
-        .findFirst();
-    if (job == null || job.status == 'succeeded') return;
-
-    final now = DateTime.now();
-    if (job.lockedUntil != null && job.lockedUntil!.isAfter(now)) return;
-
-    await _isar.writeTxn(() async {
-      final latest = await _isar.assistantMemoryJobEntitys
-          .filter()
-          .jobIdEqualTo(jobId)
-          .findFirst();
-      if (latest == null) return;
-      latest.status = 'running';
-      latest.attemptCount += 1;
-      latest.lockedUntil = now.add(const Duration(minutes: 2));
-      latest.updatedAt = now;
-      await _isar.assistantMemoryJobEntitys.put(latest);
-      job = latest;
-    });
-
-    final lockedJob = job;
-    if (lockedJob == null) return;
-
     try {
       final state = await _getOrCreateState(assistant.id);
       final messages = await _loadSuccessfulBufferedMessages(
@@ -271,8 +244,7 @@ $lines
           .toList(growable: false);
 
       if (bounded.isEmpty) {
-        await _markJobSuccess(
-            jobId: lockedJob.jobId, endMessageId: lockedJob.endMessageId);
+        await _markJobSuccess(lockedJob);
         return;
       }
 
@@ -381,120 +353,74 @@ $lines
         upserts.add(target);
       }
 
-      final memoryState = await _getOrCreateState(assistant.id);
-      await _isar.writeTxn(() async {
-        if (upserts.isNotEmpty) {
-          await _isar.assistantMemoryItemEntitys.putAll(upserts);
-        }
-
-        final today = _dayKey(DateTime.now());
-        if (memoryState.runsDayKey != today) {
-          memoryState.runsToday = 0;
-          memoryState.runsDayKey = today;
-        }
-        memoryState.runsToday += 1;
-        memoryState.lastSuccessfulRunAt = DateTime.now();
-        memoryState.consolidatedUntilMessageId =
-            max(memoryState.consolidatedUntilMessageId, lockedJob.endMessageId);
-        await _isar.assistantMemoryStateEntitys.put(memoryState);
-
-        final latestJob = await _isar.assistantMemoryJobEntitys
-            .filter()
-            .jobIdEqualTo(lockedJob.jobId)
-            .findFirst();
-        if (latestJob != null) {
-          latestJob.status = 'succeeded';
-          latestJob.lockedUntil = null;
-          latestJob.nextRetryAt = null;
-          latestJob.updatedAt = DateTime.now();
-          latestJob.lastError = null;
-          await _isar.assistantMemoryJobEntitys.put(latestJob);
-        }
-      });
+      await _markJobSuccess(lockedJob, upserts: upserts);
     } catch (error) {
-      await _markJobFailed(jobId: lockedJob.jobId, error: error.toString());
+      await _isar.writeTxn(() async {
+        final job = await _currentAttempt(lockedJob);
+        if (job == null) return;
+        final retryMinutes =
+            min(60, pow(2, max(0, job.attemptCount - 1)).toInt());
+        final now = DateTime.now();
+        job.status = 'failed';
+        job.lastError = error.toString();
+        job.lockedUntil = null;
+        job.nextRetryAt = now.add(Duration(minutes: retryMinutes));
+        job.updatedAt = now;
+        await _isar.assistantMemoryJobEntitys.put(job);
+      });
     }
   }
 
-  Future<void> _markJobFailed({
-    required String jobId,
-    required String error,
+  Future<AssistantMemoryJobEntity?> _currentAttempt(
+      AssistantMemoryJobEntity claimed) async {
+    final job = await _isar.assistantMemoryJobEntitys.get(claimed.id);
+    return job?.status == 'running' && job?.attemptCount == claimed.attemptCount
+        ? job
+        : null;
+  }
+
+  Future<void> _markJobSuccess(
+    AssistantMemoryJobEntity claimed, {
+    List<AssistantMemoryItemEntity>? upserts,
   }) async {
     await _isar.writeTxn(() async {
-      final job = await _isar.assistantMemoryJobEntitys
-          .filter()
-          .jobIdEqualTo(jobId)
-          .findFirst();
+      final job = await _currentAttempt(claimed);
       if (job == null) return;
-      final retryMinutes =
-          min(60, pow(2, max(0, job.attemptCount - 1)).toInt());
-      job.status = 'failed';
-      job.lastError = error;
+      final now = DateTime.now();
+      final state = await _getOrCreateState(job.assistantId);
+      if (upserts != null) {
+        await _isar.assistantMemoryItemEntitys.putAll(upserts);
+        final today = _dayKey(now);
+        state.runsToday = state.runsDayKey == today ? state.runsToday + 1 : 1;
+        state.runsDayKey = today;
+        state.lastSuccessfulRunAt = now;
+      }
+      state.consolidatedUntilMessageId =
+          max(state.consolidatedUntilMessageId, job.endMessageId);
+      await _isar.assistantMemoryStateEntitys.put(state);
+
+      job.status = 'succeeded';
       job.lockedUntil = null;
-      job.nextRetryAt = DateTime.now().add(Duration(minutes: retryMinutes));
-      job.updatedAt = DateTime.now();
+      job.nextRetryAt = null;
+      job.updatedAt = now;
+      job.lastError = null;
       await _isar.assistantMemoryJobEntitys.put(job);
     });
   }
 
-  Future<void> _markJobSuccess({
-    required String jobId,
-    required int endMessageId,
-  }) async {
-    final job = await _isar.assistantMemoryJobEntitys
-        .filter()
-        .jobIdEqualTo(jobId)
-        .findFirst();
-    if (job == null) return;
-    final state = await _getOrCreateState(job.assistantId);
-
-    await _isar.writeTxn(() async {
-      final latestJob = await _isar.assistantMemoryJobEntitys
-          .filter()
-          .jobIdEqualTo(jobId)
-          .findFirst();
-      if (latestJob == null) return;
-      latestJob.status = 'succeeded';
-      latestJob.lockedUntil = null;
-      latestJob.nextRetryAt = null;
-      latestJob.updatedAt = DateTime.now();
-      latestJob.lastError = null;
-      await _isar.assistantMemoryJobEntitys.put(latestJob);
-
-      state.consolidatedUntilMessageId =
-          max(state.consolidatedUntilMessageId, endMessageId);
-      await _isar.assistantMemoryStateEntitys.put(state);
-    });
-  }
-
   Future<void> _touchLastObservedMessageAt(String assistantId) async {
-    if (assistantId.isEmpty) return;
-    final state = await _getOrCreateState(assistantId);
-    state.lastObservedMessageAt = DateTime.now();
     await _isar.writeTxn(() async {
+      final state = await _getOrCreateState(assistantId);
+      state.lastObservedMessageAt = DateTime.now();
       await _isar.assistantMemoryStateEntitys.put(state);
     });
   }
 
   Future<AssistantMemoryStateEntity> _getOrCreateState(
       String assistantId) async {
-    if (assistantId.isEmpty) {
-      throw ArgumentError('assistantId must not be empty');
-    }
-    final found = await _isar.assistantMemoryStateEntitys
-        .filter()
-        .assistantIdEqualTo(assistantId)
-        .findFirst();
-    if (found != null) return found;
-    final created = AssistantMemoryStateEntity()
-      ..assistantId = assistantId
-      ..consolidatedUntilMessageId = 0
-      ..runsToday = 0
-      ..runsDayKey = _dayKey(DateTime.now());
-    await _isar.writeTxn(() async {
-      await _isar.assistantMemoryStateEntitys.put(created);
-    });
-    return created;
+    return await _isar.assistantMemoryStateEntitys
+            .getByAssistantId(assistantId) ??
+        (AssistantMemoryStateEntity()..assistantId = assistantId);
   }
 
   Future<bool> _hasSuccessfulAssistantResponse(

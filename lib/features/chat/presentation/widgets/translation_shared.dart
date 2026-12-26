@@ -1,4 +1,22 @@
 import 'package:aurora/l10n/app_localizations.dart';
+import 'package:aurora/shared/riverpod_legacy.dart';
+import 'package:flutter/widgets.dart';
+
+import '../chat_provider.dart';
+
+String? lastTranslationSource(ChatState state) =>
+    state.messages.reversed.where((m) => m.isUser).firstOrNull?.content;
+
+void restoreTranslationSource(WidgetRef ref, TextEditingController controller) {
+  var restored = false;
+  ref.listenManual(translationProvider, (_, state) {
+    if (restored) return;
+    final text = lastTranslationSource(state);
+    if (text == null) return;
+    if (controller.text.isEmpty) controller.text = text;
+    restored = true;
+  }, fireImmediately: true);
+}
 
 const String translationAutoLanguageCode = 'auto';
 const String translationSimplifiedChineseLanguageCode = 'zh-Hans';

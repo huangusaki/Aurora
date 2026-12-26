@@ -4,57 +4,35 @@ import '../../chat/domain/message.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../shared/services/llm_service.dart';
 import 'package:flutter/widgets.dart';
-import '../domain/cleaner_ai_advisor.dart';
 import '../domain/cleaner_models.dart';
 import 'heuristic_cleaner_ai_advisor.dart';
 
-class LlmCleanerAiAdvisor implements CleanerAiAdvisor {
+class LlmCleanerAiAdvisor {
   final LLMService llmService;
-  final CleanerAiAdvisor fallbackAdvisor;
+  final _fallback = const HeuristicCleanerAiAdvisor();
   final int minBatchSize;
   final int maxBatchSize;
   final int targetPromptChars;
 
   LlmCleanerAiAdvisor({
     required this.llmService,
-    CleanerAiAdvisor? fallbackAdvisor,
     this.minBatchSize = 24,
     this.maxBatchSize = 250,
     this.targetPromptChars = 60000,
-  }) : fallbackAdvisor = fallbackAdvisor ?? const HeuristicCleanerAiAdvisor();
+  });
 
-  @override
-  Future<List<CleanerAiSuggestion>> suggest({
+  Future<void> suggest({
     required List<CleanerCandidate> candidates,
     required CleanerAiContext context,
-    CleanerAiProgressCallback? onProgress,
-    bool Function()? shouldStop,
+    required void Function(List<CleanerAiSuggestion> batch, int totalBatches)
+        onBatch,
+    required bool Function() shouldStop,
   }) async {
-    if (candidates.isEmpty) return const [];
-
     final batches = _buildAdaptiveBatches(candidates, context: context);
-    final results = <CleanerAiSuggestion>[];
-    final totalBatches = batches.length;
-    var processedBatches = 0;
-
     for (final batch in batches) {
-      if (shouldStop?.call() ?? false) {
-        break;
-      }
-      final batchResults = await _suggestBatch(batch, context: context);
-      results.addAll(batchResults);
-      processedBatches++;
-      onProgress?.call(
-        List<CleanerAiSuggestion>.unmodifiable(results),
-        CleanerAiProgress(
-          processedBatches: processedBatches,
-          totalBatches: totalBatches,
-          processedCandidates: results.length,
-          totalCandidates: candidates.length,
-        ),
-      );
+      if (shouldStop()) break;
+      onBatch(await _suggestBatch(batch, context: context), batches.length);
     }
-    return results;
   }
 
   List<List<CleanerCandidate>> _buildAdaptiveBatches(
@@ -124,48 +102,25 @@ class LlmCleanerAiAdvisor implements CleanerAiAdvisor {
       if (parsedById == null || parsedById.isEmpty) {
         return _fallbackBatch(batch, context: context);
       }
-      return _materializeBatch(
-        batch: batch,
-        parsedById: parsedById,
-        context: context,
-      );
+      return [
+        for (final candidate in batch)
+          parsedById[candidate.id] ??
+              _fallback.suggest(candidate,
+                  language: context.language, missingFromModel: true),
+      ];
     } catch (_) {
       return _fallbackBatch(batch, context: context);
     }
   }
 
-  Future<List<CleanerAiSuggestion>> _materializeBatch({
-    required List<CleanerCandidate> batch,
-    required Map<String, CleanerAiSuggestion> parsedById,
-    required CleanerAiContext context,
-  }) async {
-    final fallback = await _fallbackBatch(batch, context: context);
-    final fallbackById = {
-      for (final suggestion in fallback) suggestion.candidateId: suggestion,
-    };
-
-    final output = <CleanerAiSuggestion>[];
-    for (final candidate in batch) {
-      final parsed = parsedById[candidate.id];
-      if (parsed != null) {
-        output.add(parsed);
-        continue;
-      }
-      final fb = fallbackById[candidate.id];
-      if (fb != null) {
-        output.add(fb.copyWith(
-          reasonCodes: [...fb.reasonCodes, 'missing_from_llm_output'],
-        ));
-      }
-    }
-    return output;
-  }
-
-  Future<List<CleanerAiSuggestion>> _fallbackBatch(
+  List<CleanerAiSuggestion> _fallbackBatch(
     List<CleanerCandidate> batch, {
     required CleanerAiContext context,
   }) {
-    return fallbackAdvisor.suggest(candidates: batch, context: context);
+    return [
+      for (final candidate in batch)
+        _fallback.suggest(candidate, language: context.language),
+    ];
   }
 
   List<Message> _buildMessages(

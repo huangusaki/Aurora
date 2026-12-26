@@ -16,6 +16,8 @@ import 'package:aurora/features/settings/data/daily_usage_stats_entity.dart';
 import 'package:aurora/features/settings/data/provider_config_entity.dart';
 import 'package:aurora/features/settings/data/usage_stats_entity.dart';
 
+import 'package:aurora/features/settings/data/aurora_isar_schemas.dart';
+
 import 'aurora_isar_tooling.dart';
 
 class _Options {
@@ -228,38 +230,6 @@ void _pushTopN<T>(
 int _sumStringLengths(List<String> xs) =>
     xs.fold<int>(0, (sum, s) => sum + s.length);
 
-bool _looksLikeLooseBase64Chunk(String s) {
-  if (s.length < 512) return false;
-  if (s.contains('://') ||
-      s.contains('\\') ||
-      s.contains(':') ||
-      s.contains('.') ||
-      s.contains('%')) {
-    return false;
-  }
-  final maxCheck = s.length < 4096 ? s.length : 4096;
-  for (var i = 0; i < maxCheck; i++) {
-    final c = s.codeUnitAt(i);
-    final isUpper = c >= 0x41 && c <= 0x5A;
-    final isLower = c >= 0x61 && c <= 0x7A;
-    final isDigit = c >= 0x30 && c <= 0x39;
-    final isAllowed = isUpper ||
-        isLower ||
-        isDigit ||
-        c == 0x2B || // +
-        c == 0x2F || // /
-        c == 0x3D || // =
-        c == 0x2D || // -
-        c == 0x5F || // _
-        c == 0x20 || // space
-        c == 0x09 || // tab
-        c == 0x0A || // lf
-        c == 0x0D; // cr
-    if (!isAllowed) return false;
-  }
-  return true;
-}
-
 Future<void> main(List<String> args) async {
   final opts = _parseArgs(args);
 
@@ -446,7 +416,7 @@ Future<void> main(List<String> args) async {
         final trimmed = a.trim();
         if (trimmed.startsWith('data:')) {
           allDataUrlAttachments++;
-        } else if (_looksLikeLooseBase64Chunk(trimmed)) {
+        } else if (looksLikeLooseBase64Chunk(trimmed)) {
           allLooseBase64Attachments++;
         }
       }
@@ -618,7 +588,7 @@ Future<void> main(List<String> args) async {
         final trimmed = a.trim();
         if (trimmed.startsWith('data:')) {
           totalDataUrlAttachments++;
-        } else if (_looksLikeLooseBase64Chunk(trimmed)) {
+        } else if (looksLikeLooseBase64Chunk(trimmed)) {
           totalLooseBase64Attachments++;
         }
       }

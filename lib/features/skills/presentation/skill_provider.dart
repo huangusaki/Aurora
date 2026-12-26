@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:aurora/shared/utils/atomic_file.dart';
 import 'package:aurora/shared/riverpod_legacy.dart';
 import '../domain/skill_entity.dart';
 import '../data/skill_parser.dart';
@@ -116,26 +117,13 @@ Provide clear, imperative execution steps for the assistant.
     }
   }
 
-  Future<String> getSkillMarkdown(Skill skill) async {
-    try {
-      final file = File('${skill.path}/SKILL.md');
-      if (await file.exists()) {
-        return await file.readAsString();
-      }
-      return '';
-    } catch (e) {
-      return '';
-    }
-  }
+  Future<String> getSkillMarkdown(Skill skill) =>
+      File(skill.markdownPath).readAsString();
 
-  Future<void> saveSkill(Skill skill, String content) async {
-    try {
-      final file = File('${skill.path}/SKILL.md');
-      await file.writeAsString(content);
-      refresh();
-    } catch (e) {
-      state = state.copyWith(error: 'Failed to save skill: $e');
-    }
+  Future<void> saveSkill(Skill skill, String content,
+      {String? language}) async {
+    await writeAtomicText(File(skill.markdownPath), content);
+    refresh(language: language);
   }
 
   Future<void> deleteSkill(Skill skill) async {
@@ -201,5 +189,3 @@ Provide clear, imperative execution steps for the assistant.
 final skillProvider = StateNotifierProvider<SkillNotifier, SkillState>((ref) {
   return SkillNotifier();
 });
-
-
